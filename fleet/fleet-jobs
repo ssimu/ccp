@@ -174,6 +174,21 @@ def link_ok(machine, timeout=15):
     return False
 
 
+def machine_home(conf, machine):
+    """대상 Mac 의 홈 폴더. 사용자 이름이 관문과 다른 Mac 은 fleet-dispatch.json 의 machines.<m>.home 에 적는다.
+    없으면 관문과 같다고 본다(집 함대는 네 Mac 모두 /Users/swh)."""
+    if machine == "local":
+        return HOME
+    return (conf.get("machines", {}).get(machine, {}).get("home") or HOME).rstrip("/")
+
+
+def expand_home(path, home):
+    """'~' 를 대상 Mac 의 홈으로 푼다 — hc 의 --cwd·file·exec 는 '~' 를 풀지 않는다."""
+    if path == "~":
+        return home
+    return home + path[1:] if path.startswith("~/") else path
+
+
 def on(machine):
     return [] if machine == "local" else ["--on", machine]
 
@@ -378,8 +393,9 @@ def cmd_dispatch(a):
     r0 = settle(r0, conf, pick_remote(conf))
     profile, cwd, agent, cxp = r0["profile"], r0["cwd"], r0["agent"], r0["codex_profile"]
     # 허용 폴더 밖으로는 투입하지 않는다 — 투입된 작업은 권한 확인 없이 돌기 때문에 범위를 폴더로 묶는다.
-    allowed = [os.path.expanduser(x) for x in conf.get("allowed_cwd", ["~/fleet-work", "~/projects"])]
-    cwd_abs = os.path.normpath(os.path.expanduser(cwd))
+    mh = machine_home(conf, m)   # 허용 폴더·작업 폴더·결과 폴더는 대상 Mac 의 홈 기준으로 푼다
+    allowed = [expand_home(x, mh) for x in conf.get("allowed_cwd", ["~/fleet-work", "~/projects"])]
+    cwd_abs = os.path.normpath(expand_home(cwd, mh))
     if not any(cwd_abs == p or cwd_abs.startswith(p.rstrip("/") + "/") for p in allowed):
         sys.exit(f"허용 폴더 밖: {cwd} (허용: {', '.join(conf.get('allowed_cwd', ['~/fleet-work', '~/projects']))} — ~/.config/ccp/fleet-dispatch.json 의 allowed_cwd)")
     task = sys.stdin.read() if a.task == "-" else a.task
@@ -387,22 +403,22 @@ def cmd_dispatch(a):
         sys.exit("작업문이 비었다")
     jid = new_jid()
     name = a.name or jid
-    rdir = os.path.join(HOME, ".local/share/fleet-jobs")   # hc file/exec 는 '~' 를 풀지 않는다 — 절대 경로(네 Mac 모두 /Users/swh)
+    rdir = os.path.join(mh, ".local/share/fleet-jobs")   # hc file/exec 는 '~' 를 풀지 않는다 — 대상 Mac 홈의 절대 경로
     task_path = f"{rdir}/{jid}.task"
     # 1) 폴더 준비 + 작업문 전달
     if m == "local":
-        os.makedirs(rdir, exist_ok=True); os.makedirs(os.path.expanduser(cwd), exist_ok=True)
+        os.makedirs(rdir, exist_ok=True); os.makedirs(cwd_abs, exist_ok=True)
         open(task_path, "w").write(task)
     else:
-        hc("exec", "--on", m, "sh", "-c", f"mkdir -p {rdir} {shlex.quote(os.path.expanduser(cwd))}", timeout=40, check=True)
+        hc("exec", "--on", m, "sh", "-c", f"mkdir -p {shlex.quote(rdir)} {shlex.quote(cwd_abs)}", timeout=40, check=True)
         p = subprocess.run([HC, "file", "write", "--on", m, task_path], input=task, capture_output=True, text=True, timeout=60)
         if p.returncode:
             sys.exit("작업문 전달 실패: " + (p.stderr or p.stdout).strip())
     # 2) hc 터미널에서 fleet-job-run 실행 (ccp → claude, 데스크톱 core 라 키체인 열림)
     # --cwd 는 '~' 를 풀지 않는다. 원격은 홈 기준 상대 경로, 로컬은 절대 경로로 넘긴다.
-    # --cwd 는 '~' 를 풀지 않는다(네 Mac 모두 홈이 /Users/swh 라 여기서 푼다). 명령은 argv 로 나눠 넘긴다 —
+    # --cwd 는 '~' 를 풀지 않는다(대상 Mac 의 홈으로 여기서 푼다 — machine_home). 명령은 argv 로 나눠 넘긴다 —
     # 한 문자열로 주면 --no-parent 와 함께일 때 셸 줄로 안 읽히고 프로그램 이름으로 취급돼 spawn_failed 가 난다.
-    cwd_arg = os.path.expanduser(cwd)
+    cwd_arg = cwd_abs
     r = hc_json("run", *on(m), "--bg", "--no-notify", "--no-parent", "--cwd", cwd_arg, "--name", f"fj-{jid[1:]}",
                 "zsh", "-lic", f"~/.local/bin/fleet-job-run {jid} {shlex.quote(profile)} {agent} {shlex.quote(cxp)}", timeout=60)
     if not r.get("address"):

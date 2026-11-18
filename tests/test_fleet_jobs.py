@@ -331,3 +331,25 @@ def test_done_message_is_short_question_is_full():
     q = fj.fmt({**base, "phase": "question", "result_text": long}, with_result=True)
     assert "줄7" in done and "줄8" not in done and "fleet-jobs result j1" in done
     assert "줄29" in q
+
+
+# 대상 Mac 의 사용자 이름이 관문과 다를 때(연구실: 관문 /Users/bmc, 작업자 /Users/swh) — machines.<m>.home
+def test_machine_home_defaults_to_gateway_home():
+    assert fj.machine_home({"machines": {"wooui": {}}}, "wooui") == fj.HOME
+    assert fj.machine_home({}, "wooui") == fj.HOME
+
+
+def test_machine_home_from_config():
+    conf = {"machines": {"swh-mini": {"home": "/Users/swh/"}}}
+    assert fj.machine_home(conf, "swh-mini") == "/Users/swh"
+
+
+def test_machine_home_local_ignores_config():
+    assert fj.machine_home({"machines": {"local": {"home": "/Users/other"}}}, "local") == fj.HOME
+
+
+def test_expand_home_uses_target_home():
+    assert fj.expand_home("~/projects/x", "/Users/swh") == "/Users/swh/projects/x"
+    assert fj.expand_home("~", "/Users/swh") == "/Users/swh"
+    assert fj.expand_home("/abs/path", "/Users/swh") == "/abs/path"
+    assert fj.expand_home("~other/x", "/Users/swh") == "~other/x"

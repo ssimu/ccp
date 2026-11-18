@@ -57,7 +57,8 @@ fleet-dispatch --project demo --agent codex "[리뷰] git diff 를 읽고 문제
 - 작업 폴더는 `allowed_cwd`(기본 `~/fleet-work`, `~/projects`) 안이어야 한다 — 투입된 작업은 권한 확인 없이 돌기 때문이다. 커밋·push·발송은 작업문이 명시할 때만.
 - 작업문 끝에 "결과 요약을 결과 파일에 써라" 지시가 자동으로 붙는다. 그 파일이 생기면 완료로 본다(상태 보고가 없는 옛 claude 도 잡힌다).
 - 첫 실행 대화상자(폴더 신뢰 · 테마 · 권한 수락 · 전체화면 홍보)는 `fleet-jobs` 가 알아서 넘긴다. 모르는 대화상자는 `대화상자에 멈춤` 으로 알리고 사람에게 넘긴다.
-- `hc run` 의 `--cwd` 와 `hc file write` 는 `~` 를 풀지 않는다 — 절대 경로로 넘긴다(네 Mac 모두 홈이 같다는 가정).
+- `hc run` 의 `--cwd` 와 `hc file write` 는 `~` 를 풀지 않는다 — 대상 Mac 의 홈으로 풀어 절대 경로로 넘긴다. 사용자 이름이 관문과 다른 Mac 은
+  `fleet-dispatch.json` 의 `machines.<이름>.home` 에 홈 폴더를 적는다(없으면 관문과 같다고 본다).
 - 한 문자열 명령은 `--no-parent` 와 함께일 때 프로그램 이름으로 취급돼 `spawn_failed` 가 난다 → argv 로 나눠 넘긴다.
 - SSH 맥락에서 `hc wait` 가 `--timeout` 을 넘겨 안 돌아올 때가 있어 subprocess 시간제한 + 폴링으로 보완한다.
 

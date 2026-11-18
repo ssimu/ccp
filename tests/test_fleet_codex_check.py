@@ -51,3 +51,43 @@ def test_workspace_hash_prefers_account_id_then_access_token(tmp_path):
     c = tmp_path / "c.json"
     c.write_text("{}")
     assert cc.workspace_hash(str(c)) is None
+
+
+def test_remote_command_uses_target_home_and_skips_macs_without_ccp():
+    """2026-11-18 연구실: 관문(bmc)과 작업자(swh)의 사용자 이름이 달라 관문 절대 경로는 대상에 없다.
+    ccp 가 없는 Mac(CLT 없는 노트북)에서는 python3 를 부르지 않는다 — 부르면 그 화면에 설치 창이 뜬다."""
+    cmd = cc.remote_command()
+    assert cmd[:2] == ["sh", "-c"]
+    script = cmd[2]
+    assert "$HOME/projects/ccp/fleet/fleet-codex-check" in script
+    assert "/Users/" not in script
+    assert script.index('[ -f "$f" ]') < script.index("python3")
+
+
+def test_members_drops_skipped_machines():
+    rows = [{"host": "a", "profiles": [], "warn": []}, {"host": "air", "skip": True}]
+    assert cc.members(rows) == [{"host": "a", "profiles": [], "warn": []}]
+
+
+def _run_remote_command(mod, tmp_path, script_name, dev_dir):
+    """remote_command() 를 가짜 홈·가짜 xcode-select·가짜 python3 로 돌린다. (출력, python3 가 불렸는가)"""
+    import os, subprocess
+    home = tmp_path / "home"
+    (home / "projects/ccp/fleet").mkdir(parents=True)
+    (home / "projects/ccp/fleet" / script_name).write_text("")
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    marker = tmp_path / "python3-called"
+    xs = fake / "xcode-select"
+    xs.write_text(f"#!/bin/sh\necho {dev_dir}\n" if dev_dir else "#!/bin/sh\necho 'error: no developer directory' >&2\nexit 2\n")
+    py = fake / "python3"
+    py.write_text(f"#!/bin/sh\ntouch {marker}\necho '{{\"host\": \"x\"}}'\n")
+    xs.chmod(0o755); py.chmod(0o755)
+    p = subprocess.run(mod.remote_command(), capture_output=True, text=True, timeout=20,
+                       env={"HOME": str(home), "PATH": f"{fake}:/bin:/usr/bin"})
+    return p.stdout.strip(), marker.exists()
+
+
+def test_mac_with_ccp_but_no_developer_tools_is_skipped_without_calling_python3(tmp_path):
+    out, called = _run_remote_command(cc, tmp_path, "fleet-codex-check", None)
+    assert out == '{"skip": true}' and not called
