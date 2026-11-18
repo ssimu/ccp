@@ -36,7 +36,7 @@ Even with the same ChatGPT login, each workspace needs its own `CODEX_HOME=<dir>
 - Codex: `codex app-server` JSON-RPC (`account/read`, `account/rateLimits/read`), about 1 s, zero tokens.
 
 Each probe emits one 12-column TSV line; `ccp_render.py` reads them all and draws the menu.
-Recommendation = among usable accounts, the one whose weekly reset is nearest while it still has the most left (remaining quota disappears at reset, so spend it first). Claude and Codex are ranked separately because their limits mean different things.
+Recommendation = among usable accounts, skip any with a limit (weekly, session or model-only such as Fable) at 15% or less left; among the rest, rank by usable amount — min(weekly, session, model left), an unreported session counting as unlimited — divided by time to reset (quota disappears at reset, so spend it first, but only where there is enough to spend). If every account is skipped, there is no recommendation and one line says why. Claude and Codex are ranked separately because their limits mean different things.
 
 ## Files
 

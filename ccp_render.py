@@ -54,20 +54,23 @@ for i,nm in enumerate(names):
                      tl=nm if tools[i]=='claude' else 'cx·'+nm))
 
 # grp 0=지금 사용 가능 1=세션만 소진(곧 풀림) 2=주간 소진 3=미로그인/실패
-# slack = 남은 여유(%)의 최소값(주간·세션·모델). 막힘 판정과 표시용.
-# rate  = 주간 리셋 전에 써도 되는 양 / 남은 시간 (%/시간). 추천 순서의 기준.
-#         리셋이 가까운 계정의 남은 양은 안 쓰면 사라지므로, 그걸 먼저 쓰는 게 이득이다.
-#         모델(Fable) 한도가 주간 한도보다 먼저 막으면 그쪽이 "남은 양"이다.
+# slack = 지금 실제로 쓸 수 있는 양 = min(주간, 세션, 모델 남음). 세션 미보고는 제한 없음(100).
+# rate  = slack / 리셋까지 남은 시간 (%/시간). 추천 순서의 기준.
+#         리셋이 가까운 계정의 남은 양은 안 쓰면 사라지므로 먼저 쓰는 게 이득이지만,
+#         분자를 '쓸 수 있는 양'으로 둬야 세션·Fable 이 빠듯한 계정이 앞에 서지 않는다.
+# LOW   = 한 칸이라도 이만큼(%) 이하로 남으면 추천에서 뺀다. 리셋이 가까워도 — 2026-11-18
+#         주간 22%·Fable 10% 남은 계정이 리셋 임박이라 추천돼 '남은 한도가 안 나온다'는 보고가 있었다.
+LOW=15
 mlabel=next((r['mn'] for r in rows if r['mn']),t('model'))
 WEEKLY=t('weekly'); SESSION=t('session')
 for r in rows:
     if r['st'] not in ('ok','stale'):
-        r['grp']=3; r['slack']=-1; r['rate']=-1; r['remain']=None; r['bind']=WEEKLY; r['bindp']=None; r['flag']=False; continue
+        r['grp']=3; r['slack']=-1; r['rate']=-1; r['remain']=None; r['lowk']=None; r['bind']=WEEKLY; r['bindp']=None; r['flag']=False; continue
     w=r['w'] if r['w'] is not None else 0
     s=r['s'] if r['s'] is not None else 0
-    cands=[100-w,100-s]
-    if r['mp'] is not None: cands.append(100-r['mp'])
-    r['slack']=min(cands)
+    cands=[(100-w,WEEKLY),(100-s,SESSION)]
+    if r['mp'] is not None: cands.append((100-r['mp'],mlabel))
+    r['slack'],r['lowk']=min(cands,key=lambda c:c[0])
     mrem=100-r['mp'] if r['mp'] is not None else 100
     r['remain']=min(100-w, mrem)
     # bind = 주간·모델 중 먼저 막는 한도. 주간 50%인데 Fable 97%면 실제 남은 건 Fable 3%다.
@@ -76,7 +79,7 @@ for r in rows:
     r['flag']=r['bind']==mlabel and r['bindp']>=70     # 모델 한도가 먼저 막고 이미 빠듯할 때만 표식
     r['bm']=r['mm'] if r['bind']==mlabel else r['wm']
     hours=(r['bm'] if r['bm'] is not None else 7*1440)/60.0
-    r['rate']=r['remain']/max(hours,1.0)
+    r['rate']=max(r['slack'],0)/max(hours,1.0)
     r['grp']=2 if w>=100 else (1 if s>=100 else 0)
 
 BIG=10**9
@@ -84,17 +87,16 @@ def key(r):
     g=r['grp']
     if g==0:
         s=r['s'] if r['s'] is not None else 0
-        return (0, 1 if r['st']=='stale' else 0, 1 if s>=90 else 0, -r['rate'], -r['slack'], r['i'])
+        return (0, 1 if r['st']=='stale' else 0, 1 if r['slack']<=LOW else 0, 1 if s>=90 else 0, -r['rate'], -r['slack'], r['i'])
     if g==1: return (1,0,r['sm'] if r['sm'] is not None else BIG,0,r['i'])
     if g==2: return (2,0,r['wm'] if r['wm'] is not None else BIG,0,r['i'])
     return (3,0,0,0,r['i'])
 rows.sort(key=lambda r:(TOOLS.index(r['tool']) if r['tool'] in TOOLS else 9,)+key(r))
 
-# 추천: 쓸 수 있는 계정 중 첫 번째. 모델 한도까지 찬 계정(slack 0)은 다른 후보가 없을 때만.
+# 추천: 쓸 수 있는 계정 중 첫 번째. 한 칸이라도 LOW% 이하로 남은 계정은 빼고, 다 빠지면 추천 없음.
 # claude 와 codex 는 한도 개념이 달라 섞어서 1등을 뽑는 게 의미가 없다 — 도구마다 따로 뽑는다.
 def _pick(pool):
-    return next((r for r in pool if r['grp']==0 and r['slack']>0),None) \
-        or next((r for r in pool if r['grp']==0),None)
+    return next((r for r in pool if r['grp']==0 and r['slack']>LOW),None)
 RECS={t:_pick([r for r in rows if r['tool']==t]) for t in TOOLS}
 for r in rows: r['is_rec']=any(r is x for x in RECS.values() if x is not None)
 HASTOOL=[t for t in TOOLS if any(r['tool']==t for r in rows)]
@@ -153,6 +155,26 @@ def rec_summary():
         r=RECS.get(tool)
         parts.append(f'{TOOLNAME[tool]} → '+(f'{r["i"]}) {r["name"]}' if r else t('rec_none')))
     return C(cut(t('rec_summary',parts=' · '.join(parts)),COLS-1),'1;32')
+
+def no_rec_lines():
+    # 추천이 없는 도구마다 이유 한 줄. 도구가 둘이면 어느 쪽 얘기인지 이름을 붙인다.
+    out=[]
+    for tool in HASTOOL:
+        if RECS.get(tool) is not None: continue
+        pool=[r for r in rows if r['tool']==tool]
+        low=max((r for r in pool if r['grp']==0),key=lambda r:r['slack'],default=None)
+        soon=next((r for r in pool if r['grp'] in (1,2)),None)
+        if low is not None:
+            msg,code=t('warn_all_low',low=LOW,i=low["i"],name=low["name"],which=low['lowk'],n=max(low['slack'],0)),'1;33'
+        elif soon is not None:
+            when_=left(soon['sm'] if soon['grp']==1 else soon['wm'])
+            kind=SESSION if soon['grp']==1 else WEEKLY
+            msg,code=t('warn_none_soon',i=soon["i"],name=soon["name"],kind=kind,when=when_),'1;33'
+        else:
+            msg,code=t('warn_none'),'1;31'
+        if len(HASTOOL)>1: msg=msg.replace('⚠ ','⚠ '+TOOLNAME[tool]+' · ',1)
+        out.append(C(cut(msg,COLS-1),code))
+    return out
 
 def row_style(r):
     g=r['grp']; is_rec = r['is_rec']
@@ -276,14 +298,7 @@ def build_table(hl_idx):
     lines.append('')
     rs=rec_summary()
     if rs: lines.append(rs)
-    if rec is None:
-        soon=next((r for r in rows if r['grp'] in (1,2)),None)
-        if soon is not None:
-            when=left(soon['sm'] if soon['grp']==1 else soon['wm'])
-            kind=SESSION if soon['grp']==1 else WEEKLY
-            lines.append(C(cut(t('warn_none_soon',i=soon["i"],name=soon["name"],kind=kind,when=when),COLS-1),'1;33'))
-        else:
-            lines.append(C(t('warn_none'),'1;31'))
+    lines+=no_rec_lines()
     return lines
 
 
@@ -442,14 +457,7 @@ def build_chart(hl_idx):
     lines.append('')
     rs=rec_summary()
     if rs: lines.append(rs)
-    if rec is None:
-        soon=next((r for r in rows if r['grp'] in (1,2)),None)
-        if soon is not None:
-            when_=left(soon['sm'] if soon['grp']==1 else soon['wm'])
-            kind=SESSION if soon['grp']==1 else WEEKLY
-            lines.append(C(cut(t('warn_none_soon',i=soon["i"],name=soon["name"],kind=kind,when=when_),COLS-1),'1;33'))
-        else:
-            lines.append(C(t('warn_none'),'1;31'))
+    lines+=no_rec_lines()
     return lines
 
 

@@ -119,6 +119,10 @@ M = {
                         "  ⚠ No account is usable right now. Earliest to free up: {i}) {name} — {kind} in {when}.",
                         "  ⚠ 今すぐ使えるアカウントがない。最も早く復活するのは {i}) {name} — {kind} {when}後。",
                         "  ⚠ 现在没有可用账号。最快恢复的是 {i}) {name} — {kind} {when}后。"),
+    "warn_all_low":    ("  ⚠ 추천 없음 — 모든 계정에 {low}% 이하로 남은 한도가 있다. 가장 나은 건 {i}) {name} — {which} {n}% 남음.",
+                        "  ⚠ No recommendation — every account has a limit at {low}% or less left. Best: {i}) {name} — {which} {n}% left.",
+                        "  ⚠ おすすめなし — どのアカウントも残り {low}% 以下の枠がある。最もましなのは {i}) {name} — {which} 残り {n}%。",
+                        "  ⚠ 无推荐 — 每个账号都有剩余 {low}% 以下的额度。相对最好的是 {i}) {name} — {which} 剩余 {n}%。"),
     "warn_none":       ("  ⚠ 사용 가능한 계정이 없다.", "  ⚠ No usable account.", "  ⚠ 使えるアカウントがない。", "  ⚠ 没有可用账号。"),
 
     # ── 렌더러: 카드(그래프) 보기 ────────────────────────────────────────
