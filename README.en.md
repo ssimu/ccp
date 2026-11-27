@@ -2,7 +2,7 @@
 
 # ccp
 
-Usage freshness update: macOS installs a GUI LaunchAgent that refreshes logged-in Claude profiles sequentially every 15 minutes. Values older than 30 minutes are dimmed and timestamped. Expired weekly/session/model windows roll forward as **0% used, estimated**; Fable uses its own reset time. The 12-column cache format stays compatible. See the [current setup, opt-out and removal instructions](README.md#사용량의-낡음리셋주기-갱신). `/usage` still does not invoke a model or consume credits.
+Usage freshness update: macOS installs a GUI LaunchAgent that refreshes logged-in Claude profiles sequentially every 15 minutes. Values older than 30 minutes are dimmed and timestamped. Expired weekly/session/model windows roll forward as **0% used, estimated**; Fable uses its own reset time. When the API reports no session (5h) limit, the menu and status line show it dimmed as **0% used, estimated** (`reset · estimated`) — display only; the cached blank and account picking are unchanged. The 12-column cache format stays compatible. See the [current setup, opt-out and removal instructions](README.md#사용량의-낡음리셋주기-갱신). `/usage` still does not invoke a model or consume credits.
 
 A zsh tool for switching between several Claude Code accounts without logging out and back in.
 

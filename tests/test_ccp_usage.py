@@ -299,7 +299,8 @@ def test_renderer_shows_session_unreported_not_new_window(tmp_path):
     renderer = Path(ccp_usage.__file__).with_name('ccp_render.py')
     env = dict(os.environ, CCP_LANG='ko')
     result = subprocess.run([sys.executable, str(renderer), str(tmp_path), '-', '', 'claude:test'], capture_output=True, text=True, check=True, env=env)
-    assert '미보고' in result.stdout and '새 창' not in result.stdout and '조회 실패' not in result.stdout
+    # 2026-11-24: 빈칸(미보고)은 '리셋됨 · 추정'으로 보인다 — 확정값인 '새 창'(API 가 0 을 줌)과는 여전히 다른 글이다.
+    assert '추정' in result.stdout and '새 창' not in result.stdout and '조회 실패' not in result.stdout
 
 
 def test_신선한_스냅숏에는_cache_메모가_없고_낡으면_붙는다(monkeypatch, tmp_path):
@@ -349,3 +350,73 @@ def test_background_refresh_waits_long_enough_for_a_loaded_mac(monkeypatch, tmp_
     ccp_usage.refresh("/x/p")
     assert seen and seen[0] >= 60
     assert ccp_usage.read_cache("/x/p")[0][0] == "7"
+
+
+# ── 리셋 시각: API 는 경계에서 1초 안팎으로 흔들린다(…:59:59.83 ↔ …:00:00.27) ─────────────
+# 2026-11-19: 분 아래를 잘라 버려 '07:59 · 22:59 · 11:59' 로 찍혔다(실제 08:00 · 23:00 · 12:00). 같은 계정이
+# 조회할 때마다 11:59 ↔ 12:00 을 오갔다. 가까운 분으로 맞춘다.
+def _snapshot_with(tmp_path, limits):
+    import json as _j, time
+    (tmp_path / ".claude.json").write_text(_j.dumps({"oauthAccount": {"emailAddress": "x@example.com", "accountUuid": "a"},
+        "cachedUsageUtilization": {"accountUuid": "a", "fetchedAtMs": int((time.time() - 5) * 1000),
+                                   "utilization": {"limits": limits}}}))
+    return str(tmp_path)
+
+
+def test_스냅숏의_리셋_시각은_가까운_분으로_맞춘다(tmp_path):
+    exact = datetime.datetime(2099, 1, 2, 3, 0, tzinfo=datetime.timezone.utc)
+    p = _snapshot_with(tmp_path, [
+        {"kind": "session", "percent": 3, "resets_at": "2099-01-01T16:49:59.832134+00:00"},
+        {"kind": "weekly_all", "percent": 17, "resets_at": "2099-01-02T02:59:59.832156+00:00"},
+        {"kind": "weekly_scoped", "percent": 28, "resets_at": "2099-01-02T03:00:00.351904+00:00",
+         "scope": {"model": {"display_name": "Fable"}}}])
+    row, _ = ccp_usage.native_cache(p)
+    resets = ccp_usage.note_parts(row)[1]["resets"]
+    assert resets["weekly"] == exact.timestamp() and resets["model"] == exact.timestamp()
+    assert row[7] == exact.astimezone().strftime("%m/%d %H:%M")          # …:59 가 아니라 정각
+    assert row[8] == datetime.datetime(2099, 1, 1, 16, 50, tzinfo=datetime.timezone.utc).astimezone().strftime("%m/%d %H:%M")
+    assert ccp_usage.model_reset(row)[1] == row[7]                       # Fable 리셋이 주간과 '다른 시각' 으로 갈라지지 않는다
+
+
+def _usage_text(weekly_shown, session_shown):
+    def at(dt):
+        hour = dt.hour % 12 or 12
+        return f"{dt:%b} {dt.day} at {hour}" + (f":{dt.minute:02d}" if dt.minute else "") + ("am" if dt.hour < 12 else "pm")
+    return (f"Current session: 3% used · resets {at(session_shown)} (Asia/Seoul)\n"
+            f"Current week (all models): 17% used · resets {at(weekly_shown)} (Asia/Seoul)\n"
+            f"Current week (Fable): 28% used · resets {at(weekly_shown)} (Asia/Seoul)\n")
+
+
+def test_usage_글이_잘라_낸_리셋_시각은_같은_조회의_스냅숏으로_되돌린다(monkeypatch, tmp_path):
+    # /usage 글은 11:59:59.8 을 '11:59am' 으로 적는다. 같은 조회가 남긴 스냅숏에는 초까지 있다.
+    monkeypatch.setenv("CCP_CONFIG_DIR", str(tmp_path / "cfg"))
+    base = datetime.datetime.now().replace(minute=0, second=0, microsecond=0)
+    weekly = base + datetime.timedelta(days=2)
+    session = base + datetime.timedelta(hours=3, minutes=50)
+    iso = lambda dt, sec: (dt.astimezone(datetime.timezone.utc) + datetime.timedelta(seconds=sec)).isoformat()
+    p = _snapshot_with(tmp_path, [
+        {"kind": "session", "percent": 3, "resets_at": iso(session, -0.17)},
+        {"kind": "weekly_all", "percent": 17, "resets_at": iso(weekly, -0.17)},
+        {"kind": "weekly_scoped", "percent": 28, "resets_at": iso(weekly, -0.17), "scope": {"model": {"display_name": "Fable"}}}])
+    one = datetime.timedelta(minutes=1)
+    monkeypatch.setattr(ccp_usage, "fetch", lambda *a, **k: _usage_text(weekly - one, session - one))
+    f = fields(ccp_usage.probe(p))
+    assert (f[0], f[2], f[5], f[6]) == ("17", "3", "28", "ok")
+    assert f[7] == weekly.strftime("%m/%d %H:%M") and f[8] == session.strftime("%m/%d %H:%M")
+    assert ccp_usage.model_reset(f)[1] == f[7]
+
+
+def test_스냅숏이_다른_창이면_usage_글의_리셋_시각을_그대로_둔다(monkeypatch, tmp_path):
+    # 스냅숏이 옛 창(1분 넘게 다른 시각)을 가리키면 글 쪽이 맞다 — 덮어쓰지 않는다.
+    monkeypatch.setenv("CCP_CONFIG_DIR", str(tmp_path / "cfg"))
+    base = datetime.datetime.now().replace(minute=0, second=0, microsecond=0)
+    weekly = base + datetime.timedelta(days=2, minutes=19)
+    session = base + datetime.timedelta(hours=3, minutes=19)
+    iso = lambda dt: dt.astimezone(datetime.timezone.utc).isoformat()
+    p = _snapshot_with(tmp_path, [
+        {"kind": "session", "percent": 90, "resets_at": iso(session - datetime.timedelta(hours=5))},
+        {"kind": "weekly_all", "percent": 90, "resets_at": iso(weekly - datetime.timedelta(days=7))}])
+    monkeypatch.setattr(ccp_usage, "fetch", lambda *a, **k: _usage_text(weekly, session))
+    f = fields(ccp_usage.probe(p))
+    assert f[7] == weekly.strftime("%m/%d %H:%M") and f[8] == session.strftime("%m/%d %H:%M")
+    assert (f[0], f[2]) == ("17", "3")

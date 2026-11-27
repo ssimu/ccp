@@ -88,7 +88,8 @@ elif not os.environ.get("CCP_LANG"):
 try:
     from ccp_i18n import t, left as i18n_left
 except Exception:   # 사전을 못 찾아도 상태줄은 죽지 않아야 한다
-    _F = {"default": "default", "nologin": "not logged in", "weekly": "weekly", "session": "session", "sl_no_limits": "quota not yet reported"}
+    _F = {"default": "default", "nologin": "not logged in", "weekly": "weekly", "session": "session", "sl_no_limits": "quota not yet reported",
+          "sess_guess_short": "reset · est."}
     def t(k, lang=None, **kw): return _F.get(k, k)
     def i18n_left(m, lang=None):
         if m is None: return ""
@@ -190,7 +191,15 @@ def seg_weekly():
 
 
 def seg_session():
-    return quota_one(_label("session", "session_short"), (d.get("rate_limits") or {}).get("five_hour"), 300)
+    limits = d.get("rate_limits") or {}
+    label = _label("session", "session_short")
+    s = quota_one(label, limits.get("five_hour"), 300)
+    if s is None and (limits.get("seven_day") or {}).get("used_percentage") is not None:
+        # 주간은 왔는데 5시간 항목만 없다(미보고) — 대개 리셋 뒤 아직 안 쓴 창이다. 0% 를 **추정**으로만 보인다:
+        # 조각 전체를 흐리게 하고 표식을 붙인다. API 가 0 을 준 경우(위 quota_one)와는 이것으로 구분된다.
+        shown = 100 if CONF["percent"].lower() == "left" else 0
+        s = C(re.sub(r"\033\[[0-9;]*m", "", f"{label} " + bar(0) + f"{shown}% · " + t("sess_guess_short")), DIM)
+    return s
 
 
 def _profile_dir():

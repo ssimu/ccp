@@ -215,3 +215,60 @@ def test_keychain_check_respects_batch_deadline(home, monkeypatch):
     assert seen == [2]
     assert u.keychain_locked(deadline=99)
     assert seen == [2]
+
+
+# ── 메뉴가 청한 갱신 ─────────────────────────────────────────────────────────
+# 2026-11-19: 메뉴는 60초 넘은 값에 갱신을 청하는데, kickstart 로 깨운 주기 작업이 '10분 안 된 값은 건너뜀'
+# 기준으로 돌아 아무것도 다시 조회하지 않았다(실측: 7분 묵은 프로필 4개가 그대로). 메뉴를 다시 열어도
+# 최대 25분 전 값이 떠 있었다. kickstart 는 인자를 못 넘기므로 요청 표식 파일로 전한다.
+def _later(monkeypatch, seconds):
+    real = time.time
+    monkeypatch.setattr(u.time, 'time', lambda: real() + seconds)
+
+
+def _calls(home):
+    return len((home / 'calls').read_text().splitlines())
+
+
+def test_menu_request_refreshes_values_the_timer_would_skip(home, monkeypatch):
+    u.refresh_all(min_age=600)
+    assert _calls(home) == 3
+    _later(monkeypatch, 120)                 # 2분 뒤: 주기 작업 기준(10분)으로는 아직 신선
+    u.refresh_all(min_age=600)
+    assert _calls(home) == 3
+    u.request_refresh()                      # 메뉴가 지금 값을 청했다
+    u.refresh_all(min_age=600)
+    assert _calls(home) == 6
+    assert not os.path.exists(u.request_path())      # 요청은 한 번 쓰고 지운다
+    _later(monkeypatch, 240)
+    u.refresh_all(min_age=600)               # 다음 주기 실행은 다시 10분 기준
+    assert _calls(home) == 6
+
+
+def test_old_menu_request_is_dropped(home, monkeypatch):
+    u.refresh_all(min_age=600)
+    u.request_refresh()
+    _later(monkeypatch, u.REQUEST_TTL + 60)  # 작업이 못 돌던 동안 남은 요청이 한참 뒤 실행을 바꾸지 않는다
+    u.refresh_all(min_age=600)
+    assert _calls(home) == 3 and not os.path.exists(u.request_path())
+
+
+def test_menu_asks_for_fresh_values_but_statusline_path_does_not(home, monkeypatch):
+    asked = []
+    monkeypatch.setattr(u, 'start_refresh', lambda d: asked.append(d))
+    (home / '.claude.json').write_text(json.dumps({
+        'oauthAccount': {'emailAddress': 'test@example.com', 'accountUuid': 'a'},
+        'cachedUsageUtilization': {'accountUuid': 'a', 'fetchedAtMs': (time.time() - 300) * 1000,
+                                   'utilization': {'limits': [{'kind': 'weekly_all', 'percent': 5, 'resets_at': '2099-01-01T00:00:00Z'}]}}}))
+    assert u.menu('').split('\t')[0] == '5'
+    assert asked == [''] and os.path.exists(u.request_path())    # 5분 묵은 값: 보이되, 지금 값을 청한다
+    os.remove(u.request_path())
+    monkeypatch.undo()
+    monkeypatch.setenv('CCP_CONFIG_DIR', str(home / 'cfg'))
+    monkeypatch.setattr(u.sys, 'platform', 'darwin')
+    monkeypatch.setattr(u.os.path, 'expanduser', lambda p: p.replace('~', str(home)))
+    agent = home / 'Library/LaunchAgents/local.ccp.usage-refresh.plist'
+    agent.parent.mkdir(parents=True); agent.write_text('synthetic')
+    monkeypatch.setattr(u.subprocess, 'run', lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, '', ''))
+    u.start_refresh('')                      # 상태줄이 쓰는 길: 깨우기만 하고 10분 기준은 그대로
+    assert not os.path.exists(u.request_path())

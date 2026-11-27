@@ -60,6 +60,39 @@ def _number(value):
         return None
 
 
+def snap_minute(ts):
+    """리셋 시각을 가까운 분으로 맞춘다.
+
+    API 의 resets_at 은 경계에서 1초 안팎으로 흔들린다(…:59:59.83 ↔ …:00:00.27, 2026-11-19 실측).
+    분 아래를 버리면 08:00 리셋이 '07:59' 로 찍히고, 같은 계정이 조회할 때마다 11:59 ↔ 12:00 을 오간다.
+    """
+    ts = _number(ts)
+    return None if ts is None else float(round(ts / 60) * 60)
+
+
+def align_resets(row, source):
+    """/usage 글이 분 아래를 잘라 낸 리셋 시각을, 같은 창을 가리키는 스냅숏(초 단위) 값으로 되돌린다.
+
+    글은 11:59:59.8 을 '11:59am' 으로 적어 초를 잃는다. 같은 조회가 남긴 스냅숏의 시각이 1분 안에 있으면
+    같은 창이므로 그쪽(가까운 분으로 맞춘 값)을 쓴다. 더 다르면 다른 창이니 글 쪽을 그대로 둔다.
+    """
+    row = list(row)
+    _, meta = note_parts(row)
+    resets = dict(meta.get("resets") or {})
+    exact = note_parts(source)[1].get("resets") or {}
+    changed = False
+    for name in ("weekly", "session", "model"):
+        mine, theirs = _number(resets.get(name)), _number(exact.get(name))
+        if mine is not None and theirs is not None and mine != theirs and abs(theirs - mine) <= 60:
+            resets[name] = theirs
+            changed = True
+    if not changed:
+        return row
+    meta["resets"] = resets
+    set_metadata(row, meta)
+    return normalize(row)
+
+
 def roll_window(used, reset, window_min, now=None):
     """지난 창은 0% 추정으로 넘긴다. 서버를 다시 조회한 값은 아니다."""
     now = time.time() if now is None else now
@@ -311,10 +344,13 @@ def probe(profile_dir, tries=2, timeout=None):
     # parse 가 fail 을 낸다. 대개 곧바로 다시 부르면 된다 — 한 번 더 시도한다.
     for _ in range(tries):
         line = parse(fetch(profile_dir) if timeout is None else fetch(profile_dir, timeout=timeout))
+        # 조회는 .claude.json 의 스냅숏도 같이 새로 쓴다 — 글에는 없는 초 단위 리셋 시각이 거기 있다.
+        cached, age = native_cache(profile_dir)
         if line.split("\t")[6] != "fail":
+            if cached is not None:
+                line = "\t".join(align_resets(line.split("\t"), cached))
             break
         # Recent CLI builds can refresh this file without printing /usage.
-        cached, age = native_cache(profile_dir)
         if cached is not None and age <= STALE_AFTER:
             return "\t".join(cached)
     return line
@@ -352,7 +388,8 @@ def native_cache(profile_dir):
                 row[base] = str(int(round(pct)))
                 reset = slot.get("resets_at")
                 if reset:
-                    dt = datetime.datetime.fromisoformat(reset.replace("Z", "+00:00")).astimezone()
+                    dt = datetime.datetime.fromtimestamp(snap_minute(
+                        datetime.datetime.fromisoformat(reset.replace("Z", "+00:00")).timestamp()))
                     row[base + 1] = str(max(0, round((dt.timestamp() - time.time()) / 60)))
                     row[8 if base == 2 else 7] = dt.strftime("%m/%d %H:%M")
                     resets["session" if base == 2 else "weekly"] = dt.timestamp()
@@ -361,7 +398,7 @@ def native_cache(profile_dir):
                 if model and (not row[5] or pct > int(row[5])):
                     row[4], row[5] = model.replace("\t", " ").replace("\n", " "), str(int(round(pct)))
                     reset = slot.get("resets_at")
-                    resets["model"] = datetime.datetime.fromisoformat(reset.replace("Z", "+00:00")).timestamp() if reset else None
+                    resets["model"] = snap_minute(datetime.datetime.fromisoformat(reset.replace("Z", "+00:00")).timestamp()) if reset else None
         if not row[0] and not row[2]:
             return None, None
         if age > STALE_AFTER:
@@ -372,6 +409,46 @@ def native_cache(profile_dir):
         return normalize(row, age), age
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
         return None, None
+
+
+MENU_MIN_AGE = 60    # 초. 메뉴는 이보다 묵은 값이면 지금 값을 청한다
+REQUEST_TTL = 300    # 초. 이보다 오래된 요청 표식은 버린다 — 작업이 못 돌던 동안 남은 요청이 한참 뒤 실행을 바꾸지 않게
+
+
+def request_path():
+    return os.path.join(config_dir(), "cache", "refresh-request")
+
+
+def request_refresh():
+    """메뉴가 '지금 값이 필요하다' 고 남기는 표식.
+
+    launchctl kickstart 는 인자를 못 넘긴다. 표식이 없으면 깨운 주기 작업이 '10분 안 된 값은 건너뜀' 기준으로
+    돌아 아무것도 다시 조회하지 않는다 — 2026-11-19 실측: 메뉴를 열어도 7분 묵은 프로필 4개가 그대로였고,
+    그래서 메뉴에는 최대 25분 전 값이 떠 있었다. 표식이 있으면 refresh_all 이 MENU_MIN_AGE 기준으로 돈다.
+    """
+    path = request_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".request-", dir=os.path.dirname(path))
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(str(time.time()))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def take_request():
+    """요청 표식을 읽고 지운다. 유효한 요청이면 그 시각, 없거나 너무 오래됐으면 None."""
+    path = request_path()
+    try:
+        with open(path, encoding="utf-8") as fh:
+            asked = _number(fh.read())
+        os.remove(path)
+    except OSError:
+        return None
+    if asked is None or abs(time.time() - asked) > REQUEST_TTL:
+        return None
+    return asked
 
 
 def start_refresh(profile_dir):
@@ -427,7 +504,8 @@ def menu(profile_dir):
             set_metadata(cached, meta)
             cached = normalize(cached)
         row, age = cached, cage
-    if row is None or age > 60 or row[6] == "stale":
+    if row is None or age > MENU_MIN_AGE or row[6] == "stale":
+        request_refresh()
         start_refresh(profile_dir)
     if row is not None:
         return "\t".join(row)
@@ -495,28 +573,43 @@ def refresh_all(min_age=600, max_seconds=600):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        pending = []
-        for profile in profile_dirs():
-            if time.monotonic() >= deadline:
-                return
-            if not logged_in(profile):
-                continue
-            row, age = best_cache(profile)
-            if row is not None and row[6] == 'ok' and age < min_age:
-                continue
-            # 실패한 선두 프로필 때문에 시간 상한 뒤의 프로필이 매번 굶지 않게
-            # 마지막 시도 시각도 순서에 반영한다(신선함 판정에는 절대 쓰지 않음).
-            try:
-                with open(cache_path(profile) + '.lock') as attempt:
-                    last_attempt = _number(attempt.read()) or 0
-            except OSError:
-                last_attempt = 0
-            observed = time.time() - age if age is not None else 0
-            pending.append((max(observed, last_attempt), profile))
-        for _, profile in sorted(pending):
-            if time.monotonic() >= deadline:
+        # 도는 동안 메뉴가 또 청할 수 있다(kickstart 는 실행 중인 작업에 아무 일도 하지 않는다) — 표식이 남아
+        # 있으면 한 번 더 돈다. 요청 시각 뒤에 조회된 값은 건너뛰므로 겹친 요청은 조회를 늘리지 않는다.
+        for _ in range(3):
+            _refresh_pass(min_age, deadline, take_request())
+            if time.monotonic() >= deadline or not os.path.exists(request_path()):
                 break
-            refresh(profile, deadline=deadline, min_age=min_age)
+
+
+def _refresh_pass(min_age, deadline, asked=None):
+    def limit():
+        # 메뉴 요청: 요청 시점에 MENU_MIN_AGE 보다 묵었던 값만 다시 조회한다.
+        if asked is None:
+            return min_age
+        return min(min_age, MENU_MIN_AGE + max(0, time.time() - asked))
+
+    pending = []
+    for profile in profile_dirs():
+        if time.monotonic() >= deadline:
+            return
+        if not logged_in(profile):
+            continue
+        row, age = best_cache(profile)
+        if row is not None and row[6] == 'ok' and age < limit():
+            continue
+        # 실패한 선두 프로필 때문에 시간 상한 뒤의 프로필이 매번 굶지 않게
+        # 마지막 시도 시각도 순서에 반영한다(신선함 판정에는 절대 쓰지 않음).
+        try:
+            with open(cache_path(profile) + '.lock') as attempt:
+                last_attempt = _number(attempt.read()) or 0
+        except OSError:
+            last_attempt = 0
+        observed = time.time() - age if age is not None else 0
+        pending.append((max(observed, last_attempt), profile))
+    for _, profile in sorted(pending):
+        if time.monotonic() >= deadline:
+            break
+        refresh(profile, deadline=deadline, min_age=limit())
 
 
 def save(profile_dir, line):

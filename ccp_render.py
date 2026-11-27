@@ -51,6 +51,9 @@ for i,nm in enumerate(names):
                      mn=p[4] or '',mp=gi(p[5]),st=p[6] or 'fail',wt=p[7],stt=p[8],
                      ww=gi(p[9]) or 7*1440,sw=gi(p[10]) or 5*60,extra=display_note(p) if tools[i]=='claude' else p[11],
                      mm=mm,mt=mt,estimated=bool(note_parts(p)[1].get('estimated')),
+                     # sg = 세션 칸이 빈칸(API 미보고)인 claude 줄. **표시만** '0% 추정'으로 바꾼다 — r['s'] 는 None 그대로라
+                     # 아래 그룹·추천 판단과 저장된 TSV 는 그대로다(쓰는 계정에도 API 가 세션을 안 준 적이 있어 확정 0 이 아니다).
+                     sg=(tools[i]=='claude' and p[6] in ('ok','stale') and gi(p[2]) is None),
                      tl=nm if tools[i]=='claude' else 'cx·'+nm))
 
 # grp 0=지금 사용 가능 1=세션만 소진(곧 풀림) 2=주간 소진 3=미로그인/실패
@@ -110,8 +113,15 @@ def clock(ts,m):
     d,tm=ts.split(' ')
     if m is not None and m<1440: return tm
     mo,da=d.split('/'); return f'{int(mo)}/{int(da)}'
-def rst(m,ts,pct):
+def sess_guess(room):
+    # 세션 미보고를 '리셋됨 · 0% 추정'으로 적는다. 칸에 맞는 첫 후보.
+    cands=(t('sess_guess_full'),t('sess_guess_short'),t('sess_guess_tiny'))
+    return next((c for c in cands if dw(c)<=room), cut(cands[-1],room))
+def rst(m,ts,pct,guess=False,room=None):
     # 리셋 칸: '3일14시간 뒤 · 11/9(월) 15:00' — 남은 시간과 풀리는 시각을 같이 둬야 Claude 화면과 바로 대조된다.
+    # room = 이 칸이 화면에서 실제로 차지할 수 있는 폭. 두 줄 배치는 줄 끝이 잘려 RSTW 보다 좁을 수 있다 —
+    #        추정 문구는 그 폭에 맞춰 골라야 줄 자르기에 '추정'이 잘려 나가지 않는다.
+    if guess: return sess_guess(RSTW if room is None else min(RSTW,room)) if m is None else '~'+rst(m,ts,pct)
     if m is None:
         if pct==0: return t('new_window_full')               # API 가 0% 라고 준 것 — 세션 창이 아직 안 열렸으면 리셋 시각도 없다
         return t('sess_unreported_short') if pct is None else '-'   # API 가 세션 항목을 아예 안 줌(2026-11-07) — 0% 로 꾸미지 않는다
@@ -223,14 +233,18 @@ def name_cell(r,is_rec):
     numc=(f'{r["i"]})'.rjust(NUMW-1)+' ') if numbered else ''
     return '  '+head+numc+pad(r['name'],NAMEW)
 
-def usage_segs(r,base,dim,with_bar):
+def usage_segs(r,base,dim,with_bar,sroom=None):
+    # sroom = 세션 리셋 칸에 실제로 남은 폭(두 줄 배치에서만 준다). 추정 줄은 그 폭 안에서 문구를 고르고 그만큼만 채운다.
     # 숫자·막대는 '남은 양'(100-사용). 색은 사용량 기준(70% 노랑, 90% 빨강)이라 막는 쪽이 튄다.
     segs=[]
-    for pct,m,ts in ((r['w'],r['wm'],r['wt']),(r['s'],r['sm'],r['stt'])):
+    for pct,m,ts,g in ((r['w'],r['wm'],r['wt'],False),(r['s'],r['sm'],r['stt'],r['sg'])):
+        if g: pct=0                      # 표시만 0% — 흐리게 + 리셋 칸의 '추정' 글로 확정값과 구분한다
+        cb='2' if g else base
         rem=leftpct(pct)
-        if with_bar: segs.append((bar(rem,BARW)+' ',base))
-        segs.append((pctstr(rem),hot(pct,base,dim)))
-        segs.append((' '+pad(rst(m,ts,pct),RSTW),base))
+        if with_bar: segs.append((bar(rem,BARW)+' ',cb))
+        segs.append((pctstr(rem),'2' if g else hot(pct,base,dim)))
+        w=min(RSTW,sroom) if (g and sroom is not None) else RSTW
+        segs.append((' '+pad(rst(m,ts,pct,g,w),w),cb))
     segs.append((pad(pctstr(leftpct(r['mp'])),6),hot(r['mp'],base,dim)))
     return segs
 
@@ -252,7 +266,9 @@ def render_row(r,hl):
     if LAYOUT=='two':
         l1=[(name_cell(r,is_rec),base),(note_of(r,False),note_col(r,base))]
         if r['st'] not in ('ok','stale'): return [finish(l1,hl)]          # 조회 못 한 계정은 수치 줄이 없다
-        l2=[(' '*8+WEEKLY+' ',base)]+usage_segs(r,base,dim,False)
+        # 세션 리셋 칸 앞까지의 폭: 주간 라벨 + % + 주간 리셋 칸 + 세션 라벨 + % + 칸 앞 공백 1
+        sroom=max(0,COLS-1-(dw(' '*8+WEEKLY+' ')+PCTW+1+RSTW+dw(' · '+SESSION+' ')+PCTW+1))
+        l2=[(' '*8+WEEKLY+' ',base)]+usage_segs(r,base,dim,False,sroom)
         # 2줄째 마지막 칸이 잘리지 않게 세션 라벨을 끼운다
         l2=[l2[0],l2[1],l2[2],(' · '+SESSION+' ',base),l2[3],l2[4],(' · '+mlabel+' ',base),l2[5]]
         return [finish(l1,hl),finish(l2,hl)]
@@ -378,9 +394,11 @@ def chart_plan():
     return None
 PLAN=chart_plan()
 
-def rst_in(m,ts,pct,room):
+def rst_in(m,ts,pct,room,guess=False):
     # 리셋 칸: 넓으면 '3일14시간 뒤 · 11/9(월) 15:00', 좁으면 '3일14시간 뒤'. 칸에 맞는 첫 후보를 쓴다.
-    if m is None: cands=(t('new_window_full'),t('new_window_short'),t('new_window_tiny')) if pct==0 else ((t('sess_unreported_full'),t('sess_unreported_short'),t('sess_unreported_tiny')) if pct is None else ('-',))
+    if guess and m is None: return sess_guess(room)
+    if guess: cands=('~'+t('rst_in',t=left(m),w=when(m,ts)), '~'+t('rst_short',t=left(m)), '~'+left(m))
+    elif m is None: cands=(t('new_window_full'),t('new_window_short'),t('new_window_tiny')) if pct==0 else ((t('sess_unreported_full'),t('sess_unreported_short'),t('sess_unreported_tiny')) if pct is None else ('-',))
     elif m<=0: cands=(t('soon'),)
     else: cands=(t('rst_in',t=left(m),w=when(m,ts)), t('rst_short',t=left(m)), left(m))
     return next((c for c in cands if dw(c)<=room), cut(cands[-1],room))
@@ -413,10 +431,11 @@ def chart_row(r,hl):
         segs.append((chart_note(r),note_col(r,base)))
         return finish(segs,hl)
     else:
-        rem=leftpct(r['s'])
-        segs.append((cbar(rem,P['sb'],left_frac(r['sm'],r['sw']),dim)+' ','') if not hl else (pbar(rem,P['sb'],left_frac(r['sm'],r['sw']))+' ',''))
-        segs.append((pctstr(rem),hot(r['s'],base,dim)))
-        segs.append((' '+pad(rst_in(r['sm'],r['stt'],r['s'],P['rw2']),P['rw2'])+' '*GAP,base))
+        g=r['sg']; sp=0 if g else r['s']   # 세션 미보고는 표시만 0% 추정 — 흐린 막대·숫자 + 리셋 칸의 '추정'
+        rem=leftpct(sp)
+        segs.append((cbar(rem,P['sb'],left_frac(r['sm'],r['sw']),dim or g)+' ','') if not hl else (pbar(rem,P['sb'],left_frac(r['sm'],r['sw']))+' ',''))
+        segs.append((pctstr(rem),'2' if g else hot(sp,base,dim)))
+        segs.append((' '+pad(rst_in(r['sm'],r['stt'],sp,P['rw2'],g),P['rw2'])+' '*GAP,'2' if g else base))
     # 모델(Fable)은 자기 리셋 시각으로 눈금을 그린다.
     if codex or r['mp'] is None:
         segs.append((' '*(P['mb']+1+PCTW+GAP),''))
