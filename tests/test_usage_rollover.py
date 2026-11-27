@@ -48,6 +48,7 @@ def test_independent_windows_and_multiple_rollovers(w, s, m, expected):
 
 def test_legacy_cache_uses_mtime_and_rolls_across_year(monkeypatch, tmp_path):
     monkeypatch.setenv('CCP_CONFIG_DIR', str(tmp_path))
+    monkeypatch.setenv('HOME', str(tmp_path))                 # 기본 프로필의 계정을 실제 HOME 에서 읽지 않게
     monkeypatch.setattr(u.time, 'time', lambda: NOW + 3 * 3600)
     u.write_cache('', '\t'.join(row()))
     os.utime(u.cache_path(''), (NOW, NOW))
@@ -96,6 +97,7 @@ def test_saving_snapshot_fallback_does_not_refresh_observation_age(monkeypatch, 
 
 def test_menu_normalizes_newer_disk_cache_without_losing_model_reset(monkeypatch, tmp_path):
     monkeypatch.setenv('CCP_CONFIG_DIR', str(tmp_path))
+    monkeypatch.setenv('HOME', str(tmp_path))
     monkeypatch.setattr(u.time, 'time', lambda: NOW)
     monkeypatch.setattr(u, 'logged_in', lambda d: True)
     monkeypatch.setattr(u, 'keychain_locked', lambda: False)
@@ -112,6 +114,7 @@ def test_menu_normalizes_newer_disk_cache_without_losing_model_reset(monkeypatch
 
 def test_model_cache_survives_newer_snapshot_without_scoped_limit(monkeypatch, tmp_path):
     monkeypatch.setenv('CCP_CONFIG_DIR', str(tmp_path))
+    monkeypatch.setenv('HOME', str(tmp_path))
     monkeypatch.setattr(u.time, 'time', lambda: NOW)
     u.write_cache('', '\t'.join(row()))
     os.utime(u.cache_path(''), (NOW - 30, NOW - 30))

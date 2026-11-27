@@ -29,6 +29,7 @@ import time
 import math
 import fcntl
 import tempfile
+import hashlib
 
 FIELDS = 12
 MONTHS = {m: i for i, m in enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], 1)}
@@ -41,6 +42,8 @@ META = "ccp:v1:"
 # Team 계정은 안 쓴 창도 session 항목을 준다(percent 0, resets_at null). 그래서 '세션 빈칸 = 리셋 뒤 안 쓴 창'이 아니다.
 # 표식이 없는 빈칸(옛 형식, percent null 등)은 여전히 '모름'이다.
 NO_SESSION = "no_session"
+# 메타: 이 값을 조회한 계정의 짧은 식별값(account_id). 캐시 파일에만 붙는다.
+ACCOUNT = "acct"
 
 
 def note_parts(row):
@@ -94,8 +97,9 @@ def align_resets(row, source):
             resets[name] = theirs
             changed = True
     # /usage 글에는 세션 줄이 없다는 것만 보여 '한도 없음'과 '모름'을 못 가린다 — 같은 조회의 스냅숏이 가려 준다.
-    if not row[2] and no_session(source) and not meta.get(NO_SESSION):
-        meta[NO_SESSION] = True
+    verdict = note_parts(source)[1].get(NO_SESSION)
+    if not row[2] and isinstance(verdict, bool) and meta.get(NO_SESSION) is not verdict:
+        meta[NO_SESSION] = verdict
         changed = True
     if not changed:
         return row
@@ -263,6 +267,29 @@ def keychain_locked(deadline=None):
     except Exception:
         return False
     return r.returncode != 0 and "interaction is not allowed" in ((r.stderr or "") + (r.stdout or "")).lower()
+
+
+_ACCOUNT_MEMO = {}
+
+
+def account_id(profile_dir):
+    """이 프로필에 지금 로그인된 계정의 짧은 식별값(accountUuid 의 해시 앞 12자). 모르면 None.
+
+    캐시 파일에는 원문 대신 이것만 남긴다. 같은 프로필에서 계정을 바꾸면 값이 달라져 이전 계정의 캐시를 가려낸다.
+    상태줄이 렌더마다 부르므로 파일이 안 바뀌었으면 다시 읽지 않는다.
+    """
+    path = auth_file(profile_dir)
+    try:
+        st = os.stat(path)
+        key = (path, st.st_mtime_ns, st.st_size)
+        if key not in _ACCOUNT_MEMO:
+            with open(path) as fh:
+                uuid = (json.load(fh).get("oauthAccount") or {}).get("accountUuid")
+            _ACCOUNT_MEMO.clear()
+            _ACCOUNT_MEMO[key] = hashlib.sha256(str(uuid).encode()).hexdigest()[:12] if uuid else None
+        return _ACCOUNT_MEMO[key]
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def logged_in(profile_dir):
@@ -448,8 +475,9 @@ def native_cache(profile_dir):
             # 낡은 값일 때만 언제 것인지 적는다 — 신선하면 카드가 깨끗해야 한다(옛 /usage 파싱 때와 같은 모양).
             row[11] = "cache " + datetime.datetime.fromtimestamp(cache["fetchedAtMs"] / 1000).strftime("%m/%d %H:%M")
         meta = {"observed": cache["fetchedAtMs"] / 1000, "resets": resets}
-        if lacks_session:
-            meta[NO_SESSION] = True
+        if isinstance(usage.get("limits"), list):
+            # True = 항목 없음(한도 없음 확정), False = 항목은 있다(값을 모를 뿐 — 한도 없음이 아니라는 반대 증거)
+            meta[NO_SESSION] = lacks_session
         set_metadata(row, meta)
         return normalize(row, age), age
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
@@ -600,12 +628,15 @@ def _menu_row(profile_dir):
             meta['observed'] = min(meta['observed'], source['observed'])
             set_metadata(cached, meta)
             cached = normalize(cached)
-        elif row is not None and not cached[2] and no_session(row) and not no_session(cached):
-            # 캐시 파일(글 파싱)에는 표식이 없어도 스냅숏이 '세션 항목 없음'을 확정해 준다.
-            cached = list(cached)
+        elif row is not None and not cached[2]:
+            # 캐시 파일(글 파싱)의 표식을 스냅숏의 판정에 맞춘다: 항목 없음(True)이면 더하고, 항목이 있으면(False —
+            # percent 가 null 이어도) 지운다. 지우지 않으면 '모름'이 '5시간 한도 없음'으로 굳는다. 옛 형식 스냅숏은 판정이 없다.
+            verdict = note_parts(row)[1].get(NO_SESSION)
             _, meta = note_parts(cached)
-            meta[NO_SESSION] = True
-            set_metadata(cached, meta)
+            if isinstance(verdict, bool) and bool(meta.get(NO_SESSION)) is not verdict:
+                cached = list(cached)
+                meta[NO_SESSION] = verdict
+                set_metadata(cached, meta)
         row, age = cached, cage
     return row, age
 
@@ -785,8 +816,17 @@ def _refresh_pass(min_age, deadline, asked=None):
 
 def save(profile_dir, line):
     # 조회 실패(fail)는 캐시에 덮어쓰지 않는다 — 잠깐의 네트워크 문제로 상태줄의 값이 사라지면 안 된다.
-    if line.split("\t")[6] != "fail":
-        write_cache(profile_dir, line)
+    row = line.split("\t")
+    if row[6] == "fail":
+        return
+    # 어느 계정의 값인지 남긴다(read_cache 가 지금 계정과 대조한다).
+    acct = account_id(profile_dir)
+    if acct and row[6] in ("ok", "stale") and len(row) >= FIELDS:
+        _, meta = note_parts(row)
+        meta[ACCOUNT] = acct
+        set_metadata(row, meta)
+        line = "\t".join(row)
+    write_cache(profile_dir, line)
 
 
 def write_cache(profile_dir, line):
@@ -807,6 +847,11 @@ def read_cache(profile_dir):
     except OSError:
         return None, None
     row = (line.split("\t") + [""] * FIELDS)[:FIELDS]
+    # 캐시 파일은 프로필 이름으로만 찾는다 — 같은 프로필에서 계정을 바꾸면 이전 계정의 값이 남아 있다(2026-11-27 리뷰:
+    # 상태줄이 지금 11% 를 이전 계정의 80% 로 덮었다). 조회한 계정이 지금 계정과 다르거나, 지금 계정은 아는데
+    # 캐시에 식별값이 없으면(옛 캐시) 쓰지 않는다. 지금 계정을 알 수 없는 프로필은 식별값 없는 캐시만 쓴다.
+    if row[6] in ("ok", "stale") and note_parts(row)[1].get(ACCOUNT) != account_id(profile_dir):
+        return None, None
     row = normalize(row, age)
     _, meta = note_parts(row)
     observed = _number(meta.get('observed'))

@@ -324,7 +324,8 @@ def test_menu_는_갱신_캐시_파일이_스냅숏보다_새로우면_그쪽을
     (prof / ".claude.json").write_text(_j.dumps({"oauthAccount": {"emailAddress": "x@example.com", "accountUuid": "a"},
         "cachedUsageUtilization": {"accountUuid": "a", "fetchedAtMs": int((time.time() - 3000) * 1000),
                                    "utilization": {"limits": [{"kind": "weekly_all", "percent": 50, "resets_at": "2030-01-01T00:00:00Z"}]}}}))
-    ccp_usage.write_cache(str(prof), "\t".join(["12", "100", "3", "50", "Fable", "7", "ok", "01/01 00:00", "01/01 00:00", "10080", "300", ""]))
+    # save 는 조회한 계정의 식별값을 남긴다 — 식별값 없는 캐시는 계정을 아는 프로필에서 쓰지 않는다(test_usage_accuracy.py)
+    ccp_usage.save(str(prof), "\t".join(["12", "100", "3", "50", "Fable", "7", "ok", "01/01 00:00", "01/01 00:00", "10080", "300", ""]))
     f = fields(ccp_usage.menu(str(prof)))
     assert f[0] == "12" and f[6] == "ok" and ccp_usage.display_note(f) == ""      # 스냅숏(50%, 50분 전)이 아니라 방금 쓴 캐시(12%)
 

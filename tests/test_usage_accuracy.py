@@ -129,9 +129,75 @@ def test_menu_병합_경로도_표식을_전한다(home, monkeypatch):
     (home / '.claude.json').write_text(json.dumps(snapshot([WEEKLY], age=200)))
     old = ['19', '', '', '', '', '', 'ok', '', '', '10080', '300', '']       # 표식을 모르던 때 쓴 캐시 파일(더 새것)
     u.set_metadata(old, {'observed': time.time() - 10, 'resets': {'weekly': time.time() + 86400}})
-    u.write_cache('', '\t'.join(old))
+    u.save('', '\t'.join(old))
     row = u.menu('').split('\t')
     assert row[0] == '19' and u.no_session(row)
+
+
+def test_menu_병합은_반대_증거로_표식을_지운다(home, monkeypatch, tmp_path):
+    # 리뷰 2026-11-27: 병합이 표식을 더하기만 했다. 스냅숏에 session 항목이 있으면(percent 가 null 이어도) 그 계정에는
+    # 5시간 한도가 있다 — 더 새 캐시 줄의 '한도 없음' 표식을 지워 모름('리셋됨·추정')으로 돌린다.
+    monkeypatch.setattr(u, 'start_refresh', lambda d: None)
+    (home / '.claude.json').write_text(json.dumps(snapshot([WEEKLY, {'kind': 'session', 'percent': None, 'resets_at': None}], age=200)))
+    u.save('', '\t'.join(meta_row(19, no_session=True, age=10)))
+    assert u.no_session(u.read_cache('')[0])                             # 캐시 파일 자체에는 표식이 있다
+    row = u.menu('').split('\t')
+    assert row[0] == '19' and row[2] == '' and not u.no_session(row)
+    out, _ = render(tmp_path, [('claude:alpha', row)])
+    assert '리셋됨 · 추정' in out and '한도 없음' not in out
+    # 옛 형식 스냅숏은 판정이 없다 — 표식을 건드리지 않는다
+    (home / '.claude.json').write_text(json.dumps(snapshot(legacy={'seven_day': {'utilization': 31, 'resets_at': FAR}}, age=200)))
+    assert u.no_session(u.menu('').split('\t'))
+    # 스냅숏이 세션 값을 주면 값이 이긴다
+    (home / '.claude.json').write_text(json.dumps(snapshot([WEEKLY, {'kind': 'session', 'percent': 7, 'resets_at': FAR}], age=200)))
+    row = u.menu('').split('\t')
+    assert row[2] == '7' and not u.no_session(row)
+
+
+def test_같은_조회의_스냅숏에_session_항목이_있으면_글_파싱_줄에_표식이_없다(home, monkeypatch):
+    (home / '.claude.json').write_text(json.dumps(snapshot([WEEKLY, {'kind': 'session', 'percent': None, 'resets_at': None}])))
+    monkeypatch.setattr(u, 'fetch', lambda *a, **k: 'Current week (all models): 31% used\n')
+    row = u.probe('', tries=1).split('\t')
+    assert not u.no_session(row) and u.note_parts(row)[1].get(u.NO_SESSION) is False
+
+
+# ── 캐시 파일은 조회한 계정의 것일 때만 쓴다 ─────────────────────────────────
+def login(path, uuid):
+    (path / '.claude.json').write_text(json.dumps({'oauthAccount': {'emailAddress': 'test@example.com', 'accountUuid': uuid}}))
+
+
+def test_캐시_파일에는_계정_원문_대신_짧은_해시가_남는다(home):
+    login(home, 'synthetic-account-uuid-1')
+    u.save('', '\t'.join(meta_row(80)))
+    text = Path(u.cache_path('')).read_text()
+    assert 'synthetic-account-uuid-1' not in text and 'test@example.com' not in text
+    acct = u.note_parts(text.strip('\n').split('\t'))[1][u.ACCOUNT]
+    assert acct == u.account_id('') and len(acct) == 12
+    assert u.read_cache('')[0][0] == '80'
+
+
+def test_계정을_바꾸면_이전_계정의_캐시_파일을_쓰지_않는다(home, monkeypatch):
+    monkeypatch.setattr(u, 'start_refresh', lambda d: None)
+    login(home, 'synthetic-account-uuid-1')
+    u.save('', '\t'.join(meta_row(80, model=('Fable', 90))))
+    assert u.best_cache('', model_only=True)[0][5] == '90'
+    login(home, 'synthetic-account-uuid-2')                              # 같은 프로필에서 다른 계정으로 로그인
+    assert u.read_cache('') == (None, None)
+    assert u.best_cache('') == (None, None) and u.best_cache('', model_only=True) == (None, None)
+    assert u.menu('').split('\t')[11] == 'refreshing'                    # 이전 계정 값을 그리지 않는다
+    u.refresh_all(min_age=600)                                           # 주기 작업도 '신선한 값'으로 치지 않고 다시 조회한다
+    assert calls(home)[0] == 'default' and u.read_cache('')[0][0] == '19'
+
+
+def test_식별값_없는_옛_캐시는_계정을_아는_프로필에서_쓰지_않는다(home):
+    login(home, 'synthetic-account-uuid-1')
+    u.write_cache('', '\t'.join(meta_row(80)))                           # 식별값을 남기기 전 형식
+    assert u.read_cache('') == (None, None)
+    (home / '.claude.json').write_text(json.dumps({'oauthAccount': {'emailAddress': 'test@example.com'}}))
+    assert u.read_cache('')[0][0] == '80'                                # 지금 계정을 알 수 없으면 대조할 것이 없다(옛 동작)
+    u.write_cache('', '\t'.join(['', '', '', '', '', '', 'nologin', '', '', '', '', '']))
+    login(home, 'synthetic-account-uuid-1')
+    assert u.read_cache('')[0][6] == 'nologin'                           # 수치 없는 줄은 대조 대상이 아니다
 
 
 @pytest.mark.parametrize('view', ['graph', 'table'])
@@ -369,6 +435,27 @@ def test_상태줄_주간은_stdin_과_캐시를_합친다(tmp_path, live, cache
     cache = meta_row(cached[0], weekly_reset=base + cached[1], age=30)
     out = plain(statusline(tmp_path, {"seven_day": week(live[0], base + live[1]), "five_hour": week(1, NOW + 3600)}, cache))
     assert out.startswith(f'주 {shown}%')
+
+
+def test_상태줄은_이전_계정의_캐시를_지금_값과_합치지_않는다(tmp_path):
+    # 리뷰 2026-11-27 재현: 같은 프로필에서 계정을 바꾸자 이전 계정 캐시(80%)가 지금 값(11%)을 덮었다.
+    base = NOW + 2 * 86400
+    limits = {"seven_day": week(11, base), "five_hour": week(1, NOW + 3600)}
+    cfg = tmp_path / 'cfg'; cfg.mkdir()
+    login(tmp_path, 'synthetic-account-uuid-1')
+    env = dict(os.environ, HOME=str(tmp_path), CCP_CONFIG_DIR=str(cfg)); env.pop('CLAUDE_CONFIG_DIR', None)
+    stamp = ("import sys, ccp_usage as u; u.save('', sys.stdin.read())")
+    row = meta_row(80, s=70, sess_reset=NOW + 3600, weekly_reset=base, model=('Fable', 90), age=30)
+    subprocess.run([sys.executable, '-c', stamp], input='\t'.join(row), env=env, text=True, check=True, cwd=str(ROOT))
+    (cfg / 'statusline.conf').write_text('model_quota_bg = no\nbar = 0\nsegments = quota\n')
+
+    def draw():
+        return plain(subprocess.run([sys.executable, str(ROOT / 'ccp_statusline.py')], input=json.dumps({"rate_limits": limits}),
+                                    env=dict(env, CCP_LANG='ko'), text=True, capture_output=True, check=True).stdout)
+
+    assert draw() == '주 80%  5h 70%  Fable 90%'                         # 같은 계정: 합친다
+    login(tmp_path, 'synthetic-account-uuid-2')
+    assert draw() == '주 11%  5h 1%'                                     # 다른 계정: stdin 그대로, 이전 계정의 Fable 도 없음
 
 
 def test_상태줄_낡거나_추정인_캐시보다_stdin_이_우선(tmp_path):
