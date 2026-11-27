@@ -7,11 +7,13 @@
 캐시를 읽고, 오래됐으면 백그라운드에서 한 번 갱신한다.
 
 TSV 12칸 (ccp_render.py · ccp_codex.py 와 같다):
-  0 주간%  1 주간리셋(분)  2 세션%(API가 세션 한도를 안 주면 빈칸 = '미보고')  3 세션리셋(분)  4 모델명  5 모델%
+  0 주간%  1 주간리셋(분)  2 세션%(API가 세션 한도를 안 주면 빈칸 — 메모의 no_session 표식이 있으면 '5시간 한도 없음', 없으면 '모름')
+  3 세션리셋(분)  4 모델명  5 모델%
   6 상태(ok/stale/nologin/fail)  7 주간리셋시각  8 세션리셋시각  9 주간창(분)  10 세션창(분)  11 메모
 
 명령:
-  ccp_usage.py menu [프로필디렉터리]         계정이 일치하는 스냅숏 즉시 표시 + 필요시 백그라운드 갱신
+  ccp_usage.py menu [프로필디렉터리] [초]    계정이 일치하는 스냅숏 표시 + 필요시 백그라운드 갱신. [초]를 주면 묵은 값은
+                                             그 자리에서 조회해 그만큼까지 기다린다(zsh 메뉴: CCP_MENU_WAIT, 기본 5)
   ccp_usage.py probe [프로필디렉터리]        직접 조회 → stdout 한 줄 + 캐시 갱신 (진단용)
   ccp_usage.py refresh [프로필디렉터리]      조회 → 캐시만 갱신, 출력 없음 (상태줄이 백그라운드로 부른다)
   ccp_usage.py cache-path [프로필디렉터리]   그 프로필의 캐시 파일 경로
@@ -34,6 +36,11 @@ MONTHS = {m: i for i, m in enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun", 
 # 메모의 기계용 접미사. 12칸 계약은 유지하고 절대 시각(연도 포함)을 보존한다.
 # observed는 파일을 다시 저장해도 실제 조회 시각이 새것으로 둔갑하지 않게 한다.
 META = "ccp:v1:"
+# 메타 표식: API 가 이 계정에 세션(5시간) 한도 항목 자체를 주지 않는다 = '5시간 한도 없음'.
+# 2026-11-27 실측: Max 계열 계정은 한창 쓰는 중에도 limits 목록에 kind=session 이 없다(weekly_all·weekly_scoped 만).
+# Team 계정은 안 쓴 창도 session 항목을 준다(percent 0, resets_at null). 그래서 '세션 빈칸 = 리셋 뒤 안 쓴 창'이 아니다.
+# 표식이 없는 빈칸(옛 형식, percent null 등)은 여전히 '모름'이다.
+NO_SESSION = "no_session"
 
 
 def note_parts(row):
@@ -86,6 +93,10 @@ def align_resets(row, source):
         if mine is not None and theirs is not None and mine != theirs and abs(theirs - mine) <= 60:
             resets[name] = theirs
             changed = True
+    # /usage 글에는 세션 줄이 없다는 것만 보여 '한도 없음'과 '모름'을 못 가린다 — 같은 조회의 스냅숏이 가려 준다.
+    if not row[2] and no_session(source) and not meta.get(NO_SESSION):
+        meta[NO_SESSION] = True
+        changed = True
     if not changed:
         return row
     meta["resets"] = resets
@@ -93,14 +104,27 @@ def align_resets(row, source):
     return normalize(row)
 
 
-def roll_window(used, reset, window_min, now=None):
-    """지난 창은 0% 추정으로 넘긴다. 서버를 다시 조회한 값은 아니다."""
+def no_session(row):
+    """API 가 세션 한도 항목을 주지 않는 계정으로 확정된 줄인지(세션 칸이 비어 있고 표식이 있다)."""
+    return not row[2] and bool(note_parts(row)[1].get(NO_SESSION))
+
+
+def roll_window(used, reset, window_min, now=None, periodic=True):
+    """지난 창은 0% 추정으로 넘긴다. 서버를 다시 조회한 값은 아니다.
+
+    periodic=False(세션 5시간 창): 다음 리셋 시각을 지어내지 않는다. 5시간 창은 주기적이지 않다 — 다음 창은
+    다음 첫 사용 때 열리고, 그 전에는 API 도 resets_at 을 null 로 준다(2026-11-27 실측). +5시간씩 굴리면
+    '4시간55분 뒤' 같은 가짜 리셋 시각이 뜬다. 주간·모델 한도는 고정 7일 주기라 굴려도 맞다.
+    """
     now = time.time() if now is None else now
     reset = _number(reset)
     estimated = reset is not None and reset <= now
     if estimated:
-        period = window_min * 60
-        reset += (math.floor((now - reset) / period) + 1) * period
+        if periodic:
+            period = window_min * 60
+            reset += (math.floor((now - reset) / period) + 1) * period
+        else:
+            reset = None
         if used is not None and used != "":
             used = 0
     return used, reset, estimated
@@ -129,7 +153,7 @@ def normalize(row, age=0, now=None):
         resets["model"] = resets.get("weekly")
     estimated = set(meta.get("estimated") or [])
     for name, pct, minutes, stamp, window in (("weekly", 0, 1, 7, 10080), ("session", 2, 3, 8, 300), ("model", 5, None, None, 10080)):
-        used, reset, rolled = roll_window(row[pct], resets.get(name), window, now)
+        used, reset, rolled = roll_window(row[pct], resets.get(name), window, now, periodic=name != "session")
         resets[name] = reset
         row[pct] = str(used)
         if rolled and row[pct]:
@@ -137,6 +161,12 @@ def normalize(row, age=0, now=None):
         if minutes is not None and reset is not None:
             row[minutes] = str(max(0, round((reset - now) / 60)))
             row[stamp] = datetime.datetime.fromtimestamp(reset).strftime("%m/%d %H:%M")
+        elif name == "session":
+            # 리셋 시각이 없는 세션 = 아직 안 열린 창. 지난 창의 남은 분·시각을 남기지 않는다.
+            row[minutes] = row[stamp] = ""
+    # 세션 값이 있으면 '한도 없음' 표식은 거짓이다 — 값이 이긴다.
+    if row[2] != "":
+        meta.pop(NO_SESSION, None)
     if now - observed > STALE_AFTER or estimated:
         row[6] = "stale"
         if "cache " not in note:
@@ -156,7 +186,11 @@ def model_reset(row, now=None):
     return max(0, round((reset - now) / 60)), datetime.datetime.fromtimestamp(reset).strftime("%m/%d %H:%M")
 
 
-def display_note(row, lang=None):
+AGE_NOTE_AFTER = 120   # 초. 메뉴는 이보다 묵은 값에 'N분 전 값'을 붙인다(낡은 값 표시는 30분부터라 그 사이가 비어 있었다)
+
+
+def display_note(row, lang=None, show_age=False, now=None):
+    """화면용 메모. show_age 는 메뉴 렌더러만 켠다 — fleet-report 의 note 는 전과 같다."""
     from ccp_i18n import t
     note, meta = note_parts(row)
     parts = []
@@ -164,6 +198,11 @@ def display_note(row, lang=None):
         parts.append(t("usage_estimated", lang))
     elif row[6] == "stale":
         parts.append(t("usage_stale", lang))
+    elif show_age and row[6] == "ok":
+        observed = _number(meta.get("observed"))
+        age = None if observed is None else (time.time() if now is None else now) - observed
+        if age is not None and age > AGE_NOTE_AFTER:
+            parts.append(t("usage_age", lang, n=int(age // 60)))
     if note:
         parts.append(note)
     return " · ".join(parts)
@@ -371,6 +410,9 @@ def native_cache(profile_dir):
         age = max(0, age)
         usage = cache.get("utilization") or {}
         limits = usage.get("limits")
+        # 목록 형식인데 session 항목이 아예 없다 = 이 계정에는 5시간 한도가 없다(옛 형식·percent null 은 '모름').
+        lacks_session = isinstance(limits, list) and not any(
+            isinstance(slot, dict) and slot.get("kind") == "session" for slot in limits)
         if not isinstance(limits, list):
             limits = [dict(kind=kind, percent=(usage.get(key) or {}).get("utilization"),
                            resets_at=(usage.get(key) or {}).get("resets_at"))
@@ -405,7 +447,10 @@ def native_cache(profile_dir):
             row[6] = "stale"
             # 낡은 값일 때만 언제 것인지 적는다 — 신선하면 카드가 깨끗해야 한다(옛 /usage 파싱 때와 같은 모양).
             row[11] = "cache " + datetime.datetime.fromtimestamp(cache["fetchedAtMs"] / 1000).strftime("%m/%d %H:%M")
-        set_metadata(row, {"observed": cache["fetchedAtMs"] / 1000, "resets": resets})
+        meta = {"observed": cache["fetchedAtMs"] / 1000, "resets": resets}
+        if lacks_session:
+            meta[NO_SESSION] = True
+        set_metadata(row, meta)
         return normalize(row, age), age
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
         return None, None
@@ -451,6 +496,62 @@ def take_request():
     return asked
 
 
+def _profile_request_path(profile_dir):
+    return os.path.join(config_dir(), "cache", f"refresh-request-{profile_name(profile_dir)}")
+
+
+def last_attempt(profile_dir):
+    """이 프로필을 마지막으로 조회하려 한 시각(프로필 락 파일에 적힌 값). 없으면 0."""
+    try:
+        with open(cache_path(profile_dir) + ".lock") as fh:
+            return _number(fh.read()) or 0
+    except OSError:
+        return 0
+
+
+def request_profile_refresh(profile_dir, max_age):
+    """상태줄이 남기는 표식: '이 프로필은 값이 max_age 초보다 묵었으면 다시 조회해 달라'.
+
+    statusline.conf 의 model_quota_ttl 을 10분보다 줄여도 효과가 없었다 — 깨운 주기 작업이 '10분 안 된 값은
+    건너뜀' 기준으로 돌기 때문(2026-11-27 실측). 메뉴 표식(refresh-request, 전 프로필·60초 기준)과 파일이 달라
+    서로 덮어쓰지 않는다. 방금(60초 안) 시도한 프로필은 어차피 건너뛰므로 표식도 남기지 않는다 — 상태줄은
+    자주 그려져서, 조회가 실패하는 동안 그릴 때마다 작업을 깨우지 않게. 남겼으면 True.
+    """
+    if time.time() - last_attempt(profile_dir) < 60:
+        return False
+    path = _profile_request_path(profile_dir)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".request-", dir=os.path.dirname(path))
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(f"{time.time()} {max(float(max_age), MENU_MIN_AGE)}")
+        os.replace(tmp, path)
+    except (OSError, ValueError, TypeError):
+        return False
+    return True
+
+
+def take_profile_request(profile_dir):
+    """프로필 표식을 읽고 지운다. 유효하면 (요청 시각, 기준 초), 아니면 None."""
+    path = _profile_request_path(profile_dir)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            parts = fh.read().split()
+        os.remove(path)
+    except OSError:
+        return None
+    asked, max_age = (_number(parts[0]), _number(parts[1])) if len(parts) == 2 else (None, None)
+    if asked is None or max_age is None or abs(time.time() - asked) > REQUEST_TTL:
+        return None
+    return asked, max(max_age, MENU_MIN_AGE)
+
+
+def _requests_pending():
+    if os.path.exists(request_path()):
+        return True
+    return any(os.path.exists(_profile_request_path(profile)) for profile in profile_dirs())
+
+
 def start_refresh(profile_dir):
     # launchd가 소유한 작업은 hc 같은 짧은 부모의 자식 정리에 속하지 않는다.
     # -k는 쓰지 않는다: 이미 실행 중인 작업을 끊거나 중복 실행하지 않는다.
@@ -480,12 +581,8 @@ def best_cache(profile_dir, model_only=False):
     return min(candidates, key=lambda item: item[1]) if candidates else (None, None)
 
 
-def menu(profile_dir):
-    """Never wait for Claude startup before displaying the account picker."""
-    if not logged_in(profile_dir):
-        return "\t".join([""] * 6 + ["nologin"] + [""] * 5)
-    if keychain_locked():
-        return "\t".join([""] * 6 + ["fail"] + [""] * 4 + ["keychain-locked"])
+def _menu_row(profile_dir):
+    """메뉴에 그릴 줄: 계정이 일치하는 스냅숏과 ccp 캐시 파일 중 새것. (줄, 나이) 또는 (None, None)."""
     row, age = native_cache(profile_dir)
     # 백그라운드 갱신(refresh)이 써 둔 캐시 파일이 Claude 의 스냅숏보다 새로우면 그쪽을 쓴다 —
     # 갱신이 끝나도 스냅숏만 보면 영원히 낡은 값이 떠 있었다.
@@ -503,8 +600,75 @@ def menu(profile_dir):
             meta['observed'] = min(meta['observed'], source['observed'])
             set_metadata(cached, meta)
             cached = normalize(cached)
+        elif row is not None and not cached[2] and no_session(row) and not no_session(cached):
+            # 캐시 파일(글 파싱)에는 표식이 없어도 스냅숏이 '세션 항목 없음'을 확정해 준다.
+            cached = list(cached)
+            _, meta = note_parts(cached)
+            meta[NO_SESSION] = True
+            set_metadata(cached, meta)
         row, age = cached, cage
-    if row is None or age > MENU_MIN_AGE or row[6] == "stale":
+    return row, age
+
+
+def _menu_due(row, age):
+    return row is None or age > MENU_MIN_AGE or row[6] == "stale"
+
+
+def _lock_busy(profile_dir):
+    """다른 프로세스가 지금 이 프로필을 조회 중인지(프로필 락을 쥐고 있는지)."""
+    try:
+        with open(cache_path(profile_dir) + ".lock", "a+") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            fcntl.flock(lock, fcntl.LOCK_UN)
+    except OSError:
+        pass
+    return False
+
+
+def wait_refresh(profile_dir, wait):
+    """이 프로필을 지금 조회하고 최대 wait 초 기다린다. 끝났는지는 호출자가 캐시를 다시 읽어 판단한다.
+
+    조회는 떼어 낸 자식(`refresh`)이 한다 — 상한을 넘겨도 죽이지 않는다. 죽이면 느린 Mac(/usage 18~37초)에서는
+    메뉴를 열 때마다 5초를 버리고도 값이 영영 안 바뀐다(시도 시각만 남아 60초 재시도 간격에 걸린다). 자식은
+    refresh 의 규칙(키체인 잠김·프로필 락·60초 간격)을 그대로 지키고, 늦게 끝나도 캐시를 써 다음 메뉴가 쓴다.
+    다른 프로세스(주기 작업)가 이미 이 프로필을 조회 중이면 새로 띄우지 않고 그 조회가 끝나기를 기다린다.
+    """
+    end = time.monotonic() + wait
+    try:
+        os.makedirs(os.path.dirname(cache_path(profile_dir)), exist_ok=True)
+        child = subprocess.Popen([sys.executable, os.path.abspath(__file__), "refresh", profile_dir],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return
+    try:
+        child.wait(timeout=max(0.0, end - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        return
+    while time.monotonic() < end and _lock_busy(profile_dir):
+        time.sleep(0.1)
+
+
+def menu(profile_dir, wait=0):
+    """계정 고르기 화면용 한 줄.
+
+    wait=0(기본 — fleet-pick·fleet-report 같은 라이브러리 호출): 저장된 값을 바로 돌려주고 갱신은 뒤에서만 건다.
+    wait>0(zsh 메뉴): 값이 MENU_MIN_AGE 보다 묵었으면 그 자리에서 조회하고 최대 wait 초 기다린다. 2026-11-27 실측:
+    기다리지 않으면 화면은 다시 그려지지 않아 열 때마다 10~25분 전 값을 보고, 그 사이 Fable 은 3분에 1%씩 움직였다.
+    상한 안에 못 끝나면 저장된 값을 쓰고 뒤 갱신 요청은 전처럼 건다.
+    """
+    if not logged_in(profile_dir):
+        return "\t".join([""] * 6 + ["nologin"] + [""] * 5)
+    if keychain_locked():
+        return "\t".join([""] * 6 + ["fail"] + [""] * 4 + ["keychain-locked"])
+    row, age = _menu_row(profile_dir)
+    if wait > 0 and _menu_due(row, age):
+        wait_refresh(profile_dir, wait)
+        row, age = _menu_row(profile_dir)
+    if _menu_due(row, age):
         request_refresh()
         start_refresh(profile_dir)
     if row is not None:
@@ -577,25 +741,32 @@ def refresh_all(min_age=600, max_seconds=600):
         # 있으면 한 번 더 돈다. 요청 시각 뒤에 조회된 값은 건너뛰므로 겹친 요청은 조회를 늘리지 않는다.
         for _ in range(3):
             _refresh_pass(min_age, deadline, take_request())
-            if time.monotonic() >= deadline or not os.path.exists(request_path()):
+            if time.monotonic() >= deadline or not _requests_pending():
                 break
 
 
 def _refresh_pass(min_age, deadline, asked=None):
-    def limit():
+    own = {}     # 상태줄이 프로필별로 남긴 요청: 그 프로필만 그 기준으로 본다(다른 프로필은 min_age 그대로)
+
+    def limit(profile):
         # 메뉴 요청: 요청 시점에 MENU_MIN_AGE 보다 묵었던 값만 다시 조회한다.
-        if asked is None:
-            return min_age
-        return min(min_age, MENU_MIN_AGE + max(0, time.time() - asked))
+        value = min_age
+        if asked is not None:
+            value = min(value, MENU_MIN_AGE + max(0, time.time() - asked))
+        if own.get(profile):
+            when, max_age = own[profile]
+            value = min(value, max_age + max(0, time.time() - when))
+        return value
 
     pending = []
     for profile in profile_dirs():
         if time.monotonic() >= deadline:
             return
+        own[profile] = take_profile_request(profile)
         if not logged_in(profile):
             continue
         row, age = best_cache(profile)
-        if row is not None and row[6] == 'ok' and age < limit():
+        if row is not None and row[6] == 'ok' and age < limit(profile):
             continue
         # 실패한 선두 프로필 때문에 시간 상한 뒤의 프로필이 매번 굶지 않게
         # 마지막 시도 시각도 순서에 반영한다(신선함 판정에는 절대 쓰지 않음).
@@ -609,7 +780,7 @@ def _refresh_pass(min_age, deadline, asked=None):
     for _, profile in sorted(pending):
         if time.monotonic() >= deadline:
             break
-        refresh(profile, deadline=deadline, min_age=limit())
+        refresh(profile, deadline=deadline, min_age=limit(profile))
 
 
 def save(profile_dir, line):
@@ -652,7 +823,9 @@ if __name__ == "__main__":
     elif cmd == "refresh":
         refresh(pdir)
     elif cmd == "menu":
-        print(menu(pdir))
+        # 셋째 인자 = 그 자리 조회를 기다릴 초(zsh 메뉴가 CCP_MENU_WAIT 를 넘긴다). 없거나 숫자가 아니면 기다리지 않는다.
+        seconds = _number(sys.argv[3]) if len(sys.argv) > 3 else None
+        print(menu(pdir, wait=max(0.0, min(seconds, 60.0)) if seconds is not None else 0))
     elif cmd == "parse":                 # stdin 의 /usage 원문을 TSV 로 (디버깅용)
         print(parse(sys.stdin.read()))
     else:

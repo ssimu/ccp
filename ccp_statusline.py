@@ -3,8 +3,8 @@
 
   team:me@example.com │ Fable 5.1 │ 주 █░░┃░░ 21%  5h █░░░┃░ 16%  Fable ███┃░░ 47% │ ~/proj │ ctx 22% │ git main [*2]
 
-입력: Claude Code 가 stdin 으로 주는 JSON. 한도는 rate_limits(five_hour / seven_day, 첫 응답 뒤부터)에서 읽으므로
-      /usage 를 따로 부르지 않는다 — 렌더마다 비용이 없다. 계정 이메일은 rate_limits 에 없어 프로필의 .claude.json 에서 읽는다.
+입력: Claude Code 가 stdin 으로 주는 JSON. 한도는 rate_limits(five_hour / seven_day, 첫 응답 뒤부터)와 ccp 캐시 중 새 쪽을 쓴다.
+      렌더마다 /usage 를 부르지는 않는다 — 캐시가 묵었을 때만 뒤에서 갱신을 청한다. 계정 이메일은 rate_limits 에 없어 프로필의 .claude.json 에서 읽는다.
 설정: $CCP_CONFIG_DIR/statusline.conf (없으면 기본값). 항목 설명은 statusline.example.conf.
       $CCP_CONFIG_DIR/statusline.sh 가 있으면 이 파일 대신 그것을 실행한다 — 완전히 다른 상태줄을 쓰고 싶은 사람용.
 문구: ccp_i18n.py (CCP_LANG).
@@ -29,7 +29,7 @@ DEFAULTS = {
     "quota":      "weekly session model",   # model = Fable 같은 모델 전용 주간 한도 (ccp 캐시에서)
     "quota_separator": "  ",          # 한도 조각들 사이. 조각 구분자(│)보다 가볍게 붙여 폭을 줄인다
     "labels":     "short",            # short(주 · 5h) | full(주간 · 세션)
-    "model_quota_ttl": "10",          # 캐시가 이보다 오래(분)됐으면 백그라운드로 다시 조회
+    "model_quota_ttl": "5",           # 캐시가 이보다 오래(분)됐으면 백그라운드로 다시 조회(1분 아래로는 내려가지 않는다)
     "model_quota_bg":  "yes",         # no 면 캐시만 읽고 조회는 ccp 메뉴에 맡긴다
     "percent":    "used",             # used | left
     "bar":        "6",                # 막대 칸 수. 0 = 막대 없음
@@ -89,7 +89,7 @@ try:
     from ccp_i18n import t, left as i18n_left
 except Exception:   # 사전을 못 찾아도 상태줄은 죽지 않아야 한다
     _F = {"default": "default", "nologin": "not logged in", "weekly": "weekly", "session": "session", "sl_no_limits": "quota not yet reported",
-          "sess_guess_short": "reset · est."}
+          "sess_guess_short": "reset · est.", "sess_none_tiny": "none", "usage_estimated": "reset passed · estimated"}
     def t(k, lang=None, **kw): return _F.get(k, k)
     def i18n_left(m, lang=None):
         if m is None: return ""
@@ -166,11 +166,75 @@ def seg_account():
     return CONF["account"].format(profile=profile, email=email, user=email.split("@")[0], domain=email.split("@")[-1])
 
 
-def quota_one(label, w, window_min):
+_CACHE = []
+
+
+def _cache_row():
+    """ccp 캐시(스냅숏·캐시 파일 중 새것). 낡음·추정이면 None — 그때는 stdin 값을 그대로 쓴다."""
+    if not _CACHE:
+        row = None
+        try:
+            import ccp_usage
+            row, _ = ccp_usage.best_cache(_profile_dir())
+            if row is not None and row[6] != "ok":
+                row = None
+        except Exception:
+            row = None
+        _CACHE.append(row)
+    return _CACHE[0]
+
+
+def _stdin_window(name, w, window_min):
+    """stdin rate_limits 의 한 창 → (사용률, 리셋 시각 또는 None, 추정 여부). 값이 없으면 None."""
     if not w or w.get("used_percentage") is None:
         return None
     from ccp_usage import roll_window
-    used, r, estimated = roll_window(int(round(w["used_percentage"])), w.get("resets_at"), window_min)
+    return roll_window(int(round(w["used_percentage"])), w.get("resets_at"), window_min, periodic=name != "session")
+
+
+def _cache_window(name):
+    row = _cache_row()
+    if row is None:
+        return None
+    try:
+        import ccp_usage
+        used = row[0 if name == "weekly" else 2]
+        if not used.strip().lstrip("-").isdigit():
+            return None
+        reset = ccp_usage._number((ccp_usage.note_parts(row)[1].get("resets") or {}).get(name))
+        if reset is not None and reset <= time.time():
+            return None
+        return int(used), reset, False
+    except Exception:
+        return None
+
+
+def window(name, w, window_min):
+    """stdin 값과 ccp 캐시를 합친 한 창.
+
+    stdin 의 rate_limits 는 이 세션의 마지막 응답 때 값이라 쉬던 세션에서는 낡는다(2026-11-27 실측: 상태줄 11% vs 실제 12%,
+    오래 쉰 세션은 더 크다). 같은 계정을 다른 세션이 쓰면 ccp 캐시 쪽이 더 새 값을 안다.
+      같은 창(리셋 시각이 1분 안에서 같음) → 사용률이 큰 쪽(한 창 안에서 사용률은 줄지 않는다)
+      리셋 시각이 다르면 → 더 뒤인 쪽(창이 넘어갔다). 한쪽만 리셋 시각이 있으면 그쪽(다른 쪽은 지난 창이거나 안 열린 창)
+      stdin 값이 리셋을 지나 추정이면 캐시 / 캐시가 낡음·추정이면 stdin
+    """
+    live, cached = _stdin_window(name, w, window_min), _cache_window(name)
+    if live is None or cached is None:
+        return live or cached
+    if live[2]:
+        return cached
+    lr, cr = live[1], cached[1]
+    if lr is not None and cr is not None and abs(lr - cr) > 60:
+        return live if lr > cr else cached
+    if (lr is None) != (cr is None):
+        return live if lr is not None else cached
+    return live if live[0] >= cached[0] else cached
+
+
+def quota_one(label, value, window_min):
+    if value is None:
+        return None
+    used, r, estimated = value
     shown = 100 - used if CONF["percent"].lower() == "left" else used
     remaining = max(0, int(round((r - time.time()) / 60))) if r else None
     s = f"{label} " + bar(used, elapsed(remaining, window_min)) + C(f"{shown}%", col(used))
@@ -186,30 +250,51 @@ def _label(full_key, short_key):
     return t(short_key) if CONF["labels"].lower() == "short" else t(full_key)
 
 
+def _limits():
+    limits = d.get("rate_limits")
+    return limits if isinstance(limits, dict) else {}
+
+
 def seg_weekly():
-    return quota_one(_label("weekly", "weekly_short"), (d.get("rate_limits") or {}).get("seven_day"), 7 * 1440)
+    return quota_one(_label("weekly", "weekly_short"), window("weekly", _limits().get("seven_day"), 7 * 1440), 7 * 1440)
 
 
 def seg_session():
-    limits = d.get("rate_limits") or {}
+    limits = _limits()
     label = _label("session", "session_short")
-    s = quota_one(label, limits.get("five_hour"), 300)
-    if s is None and (limits.get("seven_day") or {}).get("used_percentage") is not None:
-        # 주간은 왔는데 5시간 항목만 없다(미보고) — 대개 리셋 뒤 아직 안 쓴 창이다. 0% 를 **추정**으로만 보인다:
-        # 조각 전체를 흐리게 하고 표식을 붙인다. API 가 0 을 준 경우(위 quota_one)와는 이것으로 구분된다.
+    s = quota_one(label, window("session", limits.get("five_hour"), 300), 300)
+    if s is not None:
+        return s
+    has_weekly = (limits.get("seven_day") or {}).get("used_percentage") is not None
+    row = _cache_row()
+    flagged = False
+    if row is not None:
+        try:
+            import ccp_usage
+            flagged = ccp_usage.no_session(row)
+        except Exception:
+            flagged = False
+    if (has_weekly and "five_hour" not in limits) or (flagged and (has_weekly or row[0])):
+        # 이 계정에는 5시간 한도가 없다: Claude Code 가 주간은 주는데 five_hour 키 자체를 안 주거나(Max 계열, 한창 쓰는
+        # 중에도 그렇다 — 2026-11-27 실측), ccp 캐시가 'API 에 세션 항목 없음'을 확정했다. 0% 로 꾸미지 않는다.
+        return C(f"{label} " + t("sess_none_tiny"), DIM)
+    if has_weekly:
+        # five_hour 키는 왔는데 값이 비었다 — 진짜 모름. 0% 를 **추정**으로만 보인다: 조각 전체를 흐리게 하고 표식을 붙인다.
         shown = 100 if CONF["percent"].lower() == "left" else 0
-        s = C(re.sub(r"\033\[[0-9;]*m", "", f"{label} " + bar(0) + f"{shown}% · " + t("sess_guess_short")), DIM)
-    return s
+        return C(re.sub(r"\033\[[0-9;]*m", "", f"{label} " + bar(0) + f"{shown}% · " + t("sess_guess_short")), DIM)
+    return None
 
 
 def _profile_dir():
     return os.environ.get("CLAUDE_CONFIG_DIR") or ""
 
 
-def _refresh_in_background():
-    """메뉴와 같은 launchd 경로와 프로필 락을 쓴다."""
+def _refresh_in_background(ttl):
+    """메뉴와 같은 launchd 경로와 프로필 락을 쓴다. 이 프로필만 'ttl 보다 묵었으면 조회' 표식을 남기고 깨운다 —
+    표식이 없으면 주기 작업이 10분 기준으로 돌아 model_quota_ttl 을 줄여도 듣지 않는다."""
     import ccp_usage
-    ccp_usage.start_refresh(_profile_dir())
+    if ccp_usage.request_profile_refresh(_profile_dir(), ttl):
+        ccp_usage.start_refresh(_profile_dir())
 
 
 def seg_model_quota():
@@ -221,12 +306,13 @@ def seg_model_quota():
     try:
         ttl = float(CONF["model_quota_ttl"]) * 60
     except Exception:
-        ttl = 600
+        ttl = 300
+    ttl = max(ttl, 60)        # 프로필당 60초에 한 번을 넘겨 조회하지 않는다
     row, age = ccp_usage.best_cache(_profile_dir(), model_only=True)
     refresh_due = row is None or age > ttl or row[6] == "stale"
     stale = row is None or age > ttl or row[6] == "stale"
     if refresh_due and yes(CONF["model_quota_bg"]) and not os.environ.get("CCP_STATUSLINE_TEST_NO_BG"):
-        _refresh_in_background()
+        _refresh_in_background(ttl)
     if row is None or row[6] not in ("ok", "stale") or not row[4] or not row[5].strip().lstrip("-").isdigit():
         return None
     used = int(row[5])

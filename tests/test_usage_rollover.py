@@ -33,10 +33,10 @@ def test_model_reset_parse_and_legacy_fallback(model_reset, expected):
 
 @pytest.mark.parametrize('w,s,m,expected', [
     (-60, 30, 120, ('0', '81', '100', '10020', '30', 120)),
-    (120, -1, 60, ('61', '0', '100', '120', '299', 60)),
+    (120, -1, 60, ('61', '0', '100', '120', '', 60)),          # 세션은 +5시간으로 굴리지 않는다: 새 창(리셋 시각 없음)
     (120, 30, -60, ('61', '81', '0', '120', '30', 10020)),
-    (-20161, -601, None, ('0', '0', '0', '10079', '299', 10079)),
-    (0, 0, 0, ('0', '0', '0', '10080', '300', 10080)),
+    (-20161, -601, None, ('0', '0', '0', '10079', '', 10079)),
+    (0, 0, 0, ('0', '0', '0', '10080', '', 10080)),
 ])
 def test_independent_windows_and_multiple_rollovers(w, s, m, expected):
     r = u.normalize(row(w, s, m), now=NOW)
@@ -53,7 +53,7 @@ def test_legacy_cache_uses_mtime_and_rolls_across_year(monkeypatch, tmp_path):
     os.utime(u.cache_path(''), (NOW, NOW))
     r, age = u.read_cache('')
     assert (r[0], r[2], r[5]) == ('0', '0', '0')
-    assert r[7] == '01/08 01:00' and r[8] == '01/01 04:30'
+    assert r[7] == '01/08 01:00' and r[8] == '' and r[3] == ''      # 세션: 가짜 다음 리셋 시각을 만들지 않는다
     assert age == 10800
 
 

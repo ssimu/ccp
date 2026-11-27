@@ -2,7 +2,7 @@
 
 # ccp
 
-Usage freshness update: macOS installs a GUI LaunchAgent that refreshes logged-in Claude profiles sequentially every 15 minutes. Values older than 30 minutes are dimmed and timestamped. Expired weekly/session/model windows roll forward as **0% used, estimated**; Fable uses its own reset time. When the API reports no session (5h) limit, the menu and status line show it dimmed as **0% used, estimated** (`reset · estimated`) — display only; the cached blank and account picking are unchanged. The 12-column cache format stays compatible. See the [current setup, opt-out and removal instructions](README.md#사용량의-낡음리셋주기-갱신). `/usage` still does not invoke a model or consume credits.
+Usage freshness update: macOS installs a GUI LaunchAgent that refreshes logged-in Claude profiles sequentially every 15 minutes. Values older than 30 minutes are dimmed and timestamped. Expired weekly/model windows roll forward by 7 days as **0% used, estimated**; Fable uses its own reset time. An expired session (5h) window is not rolled by +5h — it is not periodic (the next one opens on next use), so it becomes a new window (0% used, no reset time), still marked estimated. Accounts for which the API returns no session-limit entry at all (measured 2026-11-27: Max-tier accounts, even mid-use) have **no 5h limit**: the menu shows `-` and `no 5h limit`, the status line `5h none`. Only a blank without that marker (old snapshot format, null value) is still shown dimmed as `reset · estimated`. Display only; the cached blank and account picking are unchanged. The menu now queries values older than 60 seconds on the spot and waits up to `CCP_MENU_WAIT` seconds (default 5, `0` = don't wait); a drawn value older than 2 minutes is labelled `N min ago`. Reset times are snapped to the nearest minute, so ccp may show `08:00` where Claude's `/usage` text says `7:59am` — the same instant. The 12-column cache format stays compatible. See the [current setup, opt-out and removal instructions](README.md#사용량의-낡음리셋주기-갱신). `/usage` still does not invoke a model or consume credits.
 
 A zsh tool for switching between several Claude Code accounts without logging out and back in.
 
@@ -84,7 +84,7 @@ team:me@example.com │ Opus │ 주 ██░░┃░ 38%  5h █░░░┃�
 `주` is the weekly window, `5h` the 5-hour one (`labels = full` spells them out as 주간 · 세션). The `┃` inside a bar is where you are in that window: nearer the right edge means closer to reset, and a bar that stops short of `┃` means you are under pace (same reading as the ccp menu). Yellow from 70% used, red from 90%.
 Set `show_reset = yes` in `statusline.conf` to also print the time until reset.
 Weekly and session come straight from Claude Code. The **model-only weekly quota** (e.g. Fable) is not handed to the status line,
-so ccp shows its cached `/usage` lookup as `Fable ███┃░░ 47%`, refreshed in the background every 10 minutes; a trailing `~` marks a stale value.
+so ccp shows its cached `/usage` lookup as `Fable ███┃░░ 47%`, refreshed in the background once it is older than `model_quota_ttl` (default 5 minutes); a trailing `~` marks a stale value. Weekly and 5h figures merge Claude Code's values (as of that session's last reply) with ccp's cache: same window → the larger usage, different reset → the later window. Accounts without a 5h limit show a dimmed `5h none`.
 
 ## FAQ
 

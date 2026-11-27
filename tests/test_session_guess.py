@@ -180,12 +180,14 @@ def statusline(tmp_path, limits, conf='', lang='ko'):
 
 
 def test_상태줄_빈칸은_0퍼센트_추정으로_흐리게(tmp_path):
-    out = statusline(tmp_path, {"seven_day": WEEK})
+    # five_hour 키는 왔는데 값이 빈 경우만 '모름 → 추정'이다. 키 자체가 없으면 '5h 없음'(test_usage_accuracy.py, 2026-11-27).
+    blank = {"seven_day": WEEK, "five_hour": {}}
+    out = statusline(tmp_path, blank)
     seg = out.split('  ')[-1]
     assert plain(seg) == '5h ░░░░░░ 0% · 리셋됨·추정'
     assert seg.startswith('\033[2m') and seg.count('\033[') == 2      # 조각 전체가 흐림 한 색
-    assert '100% · ' in plain(statusline(tmp_path, {"seven_day": WEEK}, 'percent = left\n'))
-    assert 'reset · est.' in statusline(tmp_path, {"seven_day": WEEK, "five_hour": {}}, lang='en')
+    assert '100% · ' in plain(statusline(tmp_path, blank, 'percent = left\n'))
+    assert 'reset · est.' in statusline(tmp_path, blank, lang='en')
 
 
 def test_상태줄_API가_준_0은_추정_표시_없음(tmp_path):

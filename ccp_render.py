@@ -11,7 +11,7 @@ claude 프로필(CLAUDE_CONFIG_DIR)과 codex 프로필(CODEX_HOME)을 한 화면
 """
 import os,sys,unicodedata,shutil
 from ccp_i18n import t, left as i18n_left, weekday   # 표시 문구는 전부 ccp_i18n.py 에서
-from ccp_usage import normalize, model_reset, display_note, note_parts
+from ccp_usage import normalize, model_reset, display_note, note_parts, no_session
 
 tmp=sys.argv[1]; numbered=(sys.argv[2]=='num'); cur_raw=sys.argv[3]; specs=sys.argv[4:]
 # 인자는 'tool:이름' 꼴 — claude 프로필과 codex 프로필을 한 화면에 같이 세운다.
@@ -49,11 +49,14 @@ for i,nm in enumerate(names):
     mm,mt=model_reset(p)
     rows.append(dict(i=i,name=nm,tool=tools[i],w=gi(p[0]),wm=gi(p[1]),s=gi(p[2]),sm=gi(p[3]),
                      mn=p[4] or '',mp=gi(p[5]),st=p[6] or 'fail',wt=p[7],stt=p[8],
-                     ww=gi(p[9]) or 7*1440,sw=gi(p[10]) or 5*60,extra=display_note(p) if tools[i]=='claude' else p[11],
+                     ww=gi(p[9]) or 7*1440,sw=gi(p[10]) or 5*60,extra=display_note(p,show_age=True) if tools[i]=='claude' else p[11],
                      mm=mm,mt=mt,estimated=bool(note_parts(p)[1].get('estimated')),
                      # sg = 세션 칸이 빈칸(API 미보고)인 claude 줄. **표시만** '0% 추정'으로 바꾼다 — r['s'] 는 None 그대로라
                      # 아래 그룹·추천 판단과 저장된 TSV 는 그대로다(쓰는 계정에도 API 가 세션을 안 준 적이 있어 확정 0 이 아니다).
-                     sg=(tools[i]=='claude' and p[6] in ('ok','stale') and gi(p[2]) is None),
+                     # ns = 빈칸 중에서도 API 가 세션 한도 항목 자체를 주지 않는 계정으로 확정된 줄('5시간 한도 없음').
+                     #      추정(0%)으로 꾸미지 않고 숫자 자리에 '-' 를 둔다. 판단은 sg 와 같이 빈칸 그대로(제한 없음).
+                     sg=(tools[i]=='claude' and p[6] in ('ok','stale') and gi(p[2]) is None and not no_session(p)),
+                     ns=(tools[i]=='claude' and p[6] in ('ok','stale') and no_session(p)),
                      tl=nm if tools[i]=='claude' else 'cx·'+nm))
 
 # grp 0=지금 사용 가능 1=세션만 소진(곧 풀림) 2=주간 소진 3=미로그인/실패
@@ -116,6 +119,10 @@ def clock(ts,m):
 def sess_guess(room):
     # 세션 미보고를 '리셋됨 · 0% 추정'으로 적는다. 칸에 맞는 첫 후보.
     cands=(t('sess_guess_full'),t('sess_guess_short'),t('sess_guess_tiny'))
+    return next((c for c in cands if dw(c)<=room), cut(cands[-1],room))
+def sess_none(room):
+    # 5시간 한도가 없는 계정. 칸에 맞는 첫 후보(sess_guess 와 같은 방식).
+    cands=(t('sess_none_full'),t('sess_none_short'),t('sess_none_tiny'))
     return next((c for c in cands if dw(c)<=room), cut(cands[-1],room))
 def rst(m,ts,pct,guess=False,room=None):
     # 리셋 칸: '3일14시간 뒤 · 11/9(월) 15:00' — 남은 시간과 풀리는 시각을 같이 둬야 Claude 화면과 바로 대조된다.
@@ -237,14 +244,15 @@ def usage_segs(r,base,dim,with_bar,sroom=None):
     # sroom = 세션 리셋 칸에 실제로 남은 폭(두 줄 배치에서만 준다). 추정 줄은 그 폭 안에서 문구를 고르고 그만큼만 채운다.
     # 숫자·막대는 '남은 양'(100-사용). 색은 사용량 기준(70% 노랑, 90% 빨강)이라 막는 쪽이 튄다.
     segs=[]
-    for pct,m,ts,g in ((r['w'],r['wm'],r['wt'],False),(r['s'],r['sm'],r['stt'],r['sg'])):
+    for pct,m,ts,g,ns in ((r['w'],r['wm'],r['wt'],False,False),(r['s'],r['sm'],r['stt'],r['sg'],r['ns'])):
         if g: pct=0                      # 표시만 0% — 흐리게 + 리셋 칸의 '추정' 글로 확정값과 구분한다
-        cb='2' if g else base
+        g2=g or ns                       # 한도 없음도 흐리게. 숫자는 '-'(pct None), 리셋 칸은 '5시간 한도 없음'
+        cb='2' if g2 else base
         rem=leftpct(pct)
         if with_bar: segs.append((bar(rem,BARW)+' ',cb))
-        segs.append((pctstr(rem),'2' if g else hot(pct,base,dim)))
-        w=min(RSTW,sroom) if (g and sroom is not None) else RSTW
-        segs.append((' '+pad(rst(m,ts,pct,g,w),w),cb))
+        segs.append((pctstr(rem),'2' if g2 else hot(pct,base,dim)))
+        w=min(RSTW,sroom) if (g2 and sroom is not None) else RSTW
+        segs.append((' '+pad(sess_none(w) if ns else rst(m,ts,pct,g,w),w),cb))
     segs.append((pad(pctstr(leftpct(r['mp'])),6),hot(r['mp'],base,dim)))
     return segs
 
@@ -432,10 +440,11 @@ def chart_row(r,hl):
         return finish(segs,hl)
     else:
         g=r['sg']; sp=0 if g else r['s']   # 세션 미보고는 표시만 0% 추정 — 흐린 막대·숫자 + 리셋 칸의 '추정'
+        ns=r['ns']; g2=g or ns             # 5시간 한도 없음: 빈 막대(·)·'-' 를 흐리게 + 리셋 칸에 '5시간 한도 없음'
         rem=leftpct(sp)
         segs.append((cbar(rem,P['sb'],left_frac(r['sm'],r['sw']),dim or g)+' ','') if not hl else (pbar(rem,P['sb'],left_frac(r['sm'],r['sw']))+' ',''))
-        segs.append((pctstr(rem),'2' if g else hot(sp,base,dim)))
-        segs.append((' '+pad(rst_in(r['sm'],r['stt'],sp,P['rw2'],g),P['rw2'])+' '*GAP,'2' if g else base))
+        segs.append((pctstr(rem),'2' if g2 else hot(sp,base,dim)))
+        segs.append((' '+pad(sess_none(P['rw2']) if ns else rst_in(r['sm'],r['stt'],sp,P['rw2'],g),P['rw2'])+' '*GAP,'2' if g2 else base))
     # 모델(Fable)은 자기 리셋 시각으로 눈금을 그린다.
     if codex or r['mp'] is None:
         segs.append((' '*(P['mb']+1+PCTW+GAP),''))

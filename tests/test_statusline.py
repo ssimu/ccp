@@ -208,5 +208,6 @@ def test_live_week_and_session_rollover_share_rules():
     for w in p['rate_limits'].values():
         w['resets_at'] = time.time() - 60
     out = plain(run('segments = weekly session\nbar = 0\nshow_reset = yes\n', json.dumps(p)))
-    assert '주 0% ↻6일23시간' in out and '5h 0% ↻4시간59분' in out
+    # 주간은 7일 주기로 굴린다. 5시간 창은 주기적이지 않다 — 가짜 다음 리셋(↻4시간59분)을 만들지 않는다(2026-11-27).
+    assert '주 0% ↻6일23시간' in out and out.endswith('5h 0% · 리셋 지남 · 추정') and out.count('↻') == 1
     assert out.count('추정') == 2

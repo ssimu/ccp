@@ -18,3 +18,6 @@
 # CCP_PICK_SESSION=0
 # 목록에 보일 대화 수(기본 8)
 # CCP_PICK_N=12
+
+# How long (seconds) the menu waits for an on-the-spot /usage lookup of values older than 60s. 0 = never wait.
+# CCP_MENU_WAIT=5

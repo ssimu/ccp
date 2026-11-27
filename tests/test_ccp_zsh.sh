@@ -263,6 +263,15 @@ out="$(run 'ccp team')"
 check   "키체인이 열려 있으면 평소대로 띄운다"              "$out" "claude CLAUDE_CONFIG_DIR=$HOME/.claude-profiles/team"
 rm -f "$T/bin/security" "$HOME/Library/Keychains/login.keychain-db"
 
+print "메뉴의 그 자리 조회 대기 (CCP_MENU_WAIT)"
+# 메뉴 경로만 기다린다: zsh 가 ccp_usage.py menu 에 초를 넘긴다. python3 는 함수로 가려 실제 조회를 하지 않는다.
+out="$(env -u CCP_MENU_WAIT zsh -c "source '$REPO/ccp.zsh' 2>&1; python3() { print \"py \$*\" }; _ccp_usage_one /p" 2>&1 </dev/null)"
+check "기본은 5초까지 기다린다"            "$out" "ccp_usage.py menu /p 5"
+out="$(CCP_MENU_WAIT=0 run 'python3() { print "py $*" }; _ccp_usage_one /p')"
+check "CCP_MENU_WAIT=0 이면 기다리지 않는다" "$out" "ccp_usage.py menu /p 0"
+out="$(CCP_MENU_WAIT=2 run 'python3() { print "py $*" }; _ccp_usage_one')"
+check "기본 프로필(빈 인자)에도 초가 셋째 자리로 간다" "$out" "ccp_usage.py menu  2"
+
 print "예전 3칸 TSV 호환"
 printf 'old\tcco\t설명\n' > "$TSV"
 out="$(run 'alias cco')"

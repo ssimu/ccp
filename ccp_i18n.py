@@ -37,6 +37,8 @@ M = {
     "session_short":  ("5h", "5h", "5h", "5h"),
     "usage_estimated": ("리셋 지남 · 추정", "reset passed · estimated", "リセット経過 · 推定", "已过重置 · 估算"),
     "usage_stale":     ("낡은 값", "stale", "古い値", "旧值"),
+    # 30분(낡은 값) 전이라도 2분 넘게 묵은 값은 몇 분 전 것인지 적는다 — Fable 은 3분에 1%씩 움직인다(2026-11-27 실측)
+    "usage_age":       ("{n}분 전 값", "{n} min ago", "{n}分前の値", "{n}分钟前的值"),
     "nologin":        ("미로그인", "not logged in", "未ログイン", "未登录"),
     "query_fail":     ("조회 실패", "lookup failed", "取得失敗", "查询失败"),
     "keychain_locked":("키체인 잠김 — 데스크톱 터미널에서", "keychain locked — use a desktop terminal", "キーチェーンがロック — デスクトップの端末で", "钥匙串已锁定 — 请用桌面终端"),
@@ -141,6 +143,10 @@ M = {
     # 가장 짧은 후보도 '추정' 글 그대로다 — 좁은 화면에서 문구가 줄어도 확정값처럼 보이지 않게(2026-11-24 리뷰).
     "sess_guess_tiny":  ("추정", "est.", "推定", "估算"),
     "new_window_tiny": ("새 창", "new", "新枠", "新窗口"),
+    # API 가 세션(5시간) 한도 항목 자체를 주지 않는 계정(Max 계열, 2026-11-27 실측) — 추정이 아니라 확정이다. 칸 폭에 맞는 첫 후보를 쓴다.
+    "sess_none_full":  ("5시간 한도 없음", "no 5h limit", "5時間枠なし", "无5小时限额"),
+    "sess_none_short": ("한도 없음", "no limit", "枠なし", "无限额"),
+    "sess_none_tiny":  ("없음", "none", "なし", "无"),
     "ch_binds":        ("◀ {m}이 먼저 막음", "◀ {m} blocks first", "◀ {m} が先に上限", "◀ {m} 先到限"),
     "ch_legend1":      ("  막대 = 남은 양(길수록 여유) · 숫자 = 남은 % · 리셋까지 = 남은 시간 뒤 · 풀리는 시각 · 하나라도 0%면 지금은 못 쓴다",
                         "  bar = what's left (longer = more room) · number = % left · resets in = time left · when it frees · 0% on any = blocked for now",

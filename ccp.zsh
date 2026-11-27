@@ -97,9 +97,11 @@ _ccp_keychain_locked() {
 }
 
 # 사용량 한 줄. 조회·파싱·캐시는 ccp_usage.py 가 한다(상태줄이 같은 캐시를 읽어 모델 전용 한도를 보인다).
-# 계정이 일치하는 로컬 스냅숏을 즉시 표시하고 필요하면 백그라운드에서 갱신한다. 인자가 비면 기본 프로필.
+# 계정이 일치하는 로컬 스냅숏을 쓰되, 60초 넘게 묵었으면 그 자리에서 조회해 CCP_MENU_WAIT 초(기본 5)까지 기다린다 —
+# 화면은 한 번 그리면 다시 안 그려서, 기다리지 않으면 열 때마다 10~25분 전 값을 본다. 0 이면 기다리지 않는다.
+# 상한 안에 못 끝난 프로필은 저장된 값으로 그리고 조회는 뒤에서 마저 끝난다. 인자가 비면 기본 프로필.
 _ccp_usage_one() {
-  python3 "$_CCP_HOME/ccp_usage.py" menu "${1:-}" 2>/dev/null \
+  python3 "$_CCP_HOME/ccp_usage.py" menu "${1:-}" "${CCP_MENU_WAIT:-5}" 2>/dev/null \
     || printf '\t\t\t\t\t\tfail\t\t\t\t\t\n'
 }
 
