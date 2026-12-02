@@ -670,10 +670,13 @@ def simple_plan(vis):
     # 리셋 칸(resw)과 덧말('· 다른 모델로는 37%')까지(fullw)의 자리. 막대 폭 단계(10 → 6 → 0)는 리셋 칸만 보고 정하고,
     # 같은 단계 안에서는 덧말까지 들어가는 배치(큰 머리글·간격·↻ 태그를 줄인 것)를 먼저 고른다.
     resw=min(10,max([dw(p[1]) for p in parts if p[0] is not None]+[0]))
-    fullw=min(26,max([dw(p[1]+''.join(' · '+x for x,_ in p[2])) for p in parts if p[0] is not None]+[0]))
+    # fullw 에는 꼬리말('BMC 2 · Team · 리셋권 3' 같은 codex 덧말, '15% 이하라 추천 안 함')도 넣는다 — 빼고 셈하면 120열에서도
+    # 리셋 칸 뒤 자리가 모자라 codex 덧말이 통째로 빠졌다(2026-12-02 지휘소 실제 화면).
+    fullw=min(40,max([dw(p[1]+''.join(' · '+x for x,_ in p[2]))+sum(2+dw(x) for x,_ in simple_tail(r))
+                      for r,p in zip(vis,parts) if p[0] is not None]+[0]))
     tagw=max([dw(sess_soon(r)) for r in vis if 's' in tool_lims(r)]+[0])   # '↻23분' 자리(5시간 칸)
     # (막대, 큰 숫자 머리글 full/short/None(큰 숫자 칸 없음), 간격, ↻ 태그, 한도 칸 숫자에 '%')
-    plans=[(10,'full',2,1,1),(10,'full',1,1,1),(10,'short',2,1,1),(6,'full',2,1,1),(6,'short',2,1,1),(6,'short',1,1,1),
+    plans=[(10,'full',2,1,1),(10,'full',1,1,1),(10,'short',2,1,1),(10,'short',1,1,1),(10,'short',1,0,1),(6,'full',2,1,1),(6,'short',2,1,1),(6,'short',1,1,1),
            (6,'short',1,0,1),(0,'short',1,0,1),(0,'short',1,0,0),(0,None,1,0,0)]
     def shape(barw,big,gap,tags,pct,nw=None):
         bigw={'full':dw(t('sv_col_usable')),'short':4,None:0}[big]
@@ -776,12 +779,22 @@ def simple_row(r,hl,P):
         for txt,c in more:
             if sum(vw(x) for x,_ in segs)+dw(' · '+txt)<=COLS-1: segs.append((' · '+txt,base or c))
     if stale_note(r): tail=tail[:1]+[(stale_note(r),'2')]+tail[1:]          # '15% 이하' 바로 뒤
-    for txt,c in tail:
-        # 꼬리말도 통째로 들어갈 때만('15…' 는 읽히지 않는다). 낡은 값 메모는 잘려도 아래 알림 줄로 다시 나온다.
-        if txt!=stale_note(r) and sum(vw(x) for x,_ in segs)+2+dw(txt)>COLS-1: continue
-        segs.append(('  '+txt,base if (dim and c!='1;32') else c))
-    full=sum(vw(x) for x,_ in segs)
-    return finish(segs,False),(full>COLS-1 and bool(stale_note(r)))
+    # 꼬리말은 통째로 들어갈 때만('15…' · '4분 전…' 은 읽히지 않는다). 자리가 모자라면 덜 중요한 것부터 뺀다:
+    # [지금 이 창] > codex 덧말(어느 워크스페이스·요금제인지 — 지휘소 실제 화면에서 '15% 이하' 경고에 밀려 사라졌다)
+    # > '15% 이하라 추천 안 함'(숫자 색으로도 보인다) > 낡은 값 메모(안 들어가면 아래 알림 줄로 옮긴다).
+    def prio(txt):
+        if txt==t('sv_current'): return 0
+        if r['tool']!='claude' and txt==r['extra']: return 1
+        if txt==stale_note(r): return 3
+        return 2
+    room=COLS-1-sum(vw(x) for x,_ in segs); keep=set(); moved=False
+    for k in sorted(range(len(tail)),key=lambda k:prio(tail[k][0])):
+        need=2+dw(tail[k][0])
+        if need<=room: keep.add(k); room-=need
+        elif tail[k][0]==stale_note(r): moved=True
+    for k,(txt,c) in enumerate(tail):
+        if k in keep: segs.append(('  '+txt,base if (dim and c!='1;32') else c))
+    return finish(segs,False),moved
 
 def simple_head(tool,P):
     name=TOOLNAME.get(tool,tool)
@@ -796,16 +809,16 @@ def simple_head(tool,P):
     return finish(segs,False)
 
 def legend_lines(vis,P):
-    # 맨 위 범례 — 한 줄에 다 들어가면 한 줄, 아니면 표식 줄 + 눈금 줄 두 줄, 그래도 안 되면 들어가는 줄만.
-    # 줄마다 통째로 들어갈 때만(반쯤 잘린 범례는 읽히지 않는다). 하나도 안 들어가면 빈 줄 하나.
-    parts=[t('sv_lg_left'),t('sv_lg_binds'),t('sv_lg_out')]
-    if any(sess_unreported(r) and r['st'] in ('ok','stale') for r in vis): parts.append(t('sv_lg_unrep'))
-    if any(r['is_rec'] for r in vis): parts.append(t('sv_lg_rec'))
-    marks='  '+' · '.join(parts); tick=('  '+t('sv_lg_tick')) if P['barw'] else ''
-    fits=lambda x: dw(x)<=COLS-1
-    if tick and fits(marks+' · '+tick.strip()): return [C(marks+' · '+tick.strip(),GREY)]
-    out=[C(x,GREY) for x in (marks,tick) if x and fits(x)]
-    return out or ['']
+    # 맨 위 범례 한 줄: '━ 남은 양 · ┃ 리셋까지 흐른 시간(오른쪽 끝 = 곧 리셋) · ◀ 막는 한도 · ✕ 소진 · ? 미보고'.
+    # 120열은 이대로, 80열은 눈금 설명을 줄인 것, 막대가 없으면(40열) 막대·눈금 없이 표식만. 통째로 들어가는 첫 후보만 —
+    # 반쯤 잘린 범례는 읽히지 않는다. 하나도 안 들어가면 빈 줄. ★(추천)은 묶음 아래 '추천 …' 줄이 말한다.
+    tail=[t('sv_lg_binds'),t('sv_lg_out')]
+    if any(sess_unreported(r) and r['st'] in ('ok','stale') for r in vis): tail.append(t('sv_lg_unrep'))
+    cands=([[t('sv_lg_left'),t('sv_lg_tick')]+tail,[t('sv_lg_left'),t('sv_lg_tick_short')]+tail] if P['barw'] else [])+[tail]
+    for parts in cands:
+        txt='  '+' · '.join(parts)
+        if dw(txt)<=COLS-1: return [C(txt,GREY)]
+    return ['']
 
 def build_simple(hl_idx,legend=True):
     hr=rows[hl_idx] if hl_idx is not None else None

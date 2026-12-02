@@ -598,24 +598,20 @@ def test_선택_줄은_반전_없이_화살표와_굵은_밑줄_이름(tmp_path)
 def test_맨_위_범례는_폭이_되면_한_줄_통째로(tmp_path, cols):
     shots, _ = drive(tmp_path, GRID, ['q'], cols=cols)
     frame = last_frame(shots[0])
-    legend = [l for l in frame if '━ 남은 양' in l]
-    if cols >= 80:
-        assert legend and legend[0] == frame[0], frame[:2]
-        marks = '━ 남은 양 · ◀ 지금 막는 한도 · ✕ 소진 · ? 미보고 · ★ 추천'
-        tick = '┃ 리셋까지 흐른 시간(오른쪽 끝 = 곧 리셋)'
-        if cols == 120:
-            assert frame[0].strip() == marks + ' · ' + tick                  # 한 줄
-        else:
-            assert frame[0].strip() == marks and frame[1].strip() == tick    # 80열은 두 줄
-    else:
-        assert not legend and frame[0].startswith(' Claude') and '┃' not in ''.join(frame)   # 막대가 없으면 눈금도 없다
+    # 맨 위(Claude 머리글 위) 한 줄. 120열은 전부, 80열은 눈금 설명을 줄여서, 40열(막대 없음)은 표식만
+    want = {120: '━ 남은 양 · ┃ 리셋까지 흐른 시간(오른쪽 끝 = 곧 리셋) · ◀ 막는 한도 · ✕ 소진 · ? 미보고',
+            80: '━ 남은 양 · ┃ 흐른 시간(끝 = 곧 리셋) · ◀ 막는 한도 · ✕ 소진 · ? 미보고',
+            40: '◀ 막는 한도 · ✕ 소진 · ? 미보고'}[cols]
+    assert frame[0].strip() == want and frame[1].startswith(' Claude'), frame[:2]
+    if cols == 40:
+        assert '┃' not in ''.join(frame)                                 # 막대가 없으면 눈금도 없다
     assert all(width(l) < cols for l in frame)
 
 
 def test_tty_가_아니면_색_없이_같은_모양(tmp_path):
     _, out = render(tmp_path, GRID)
     assert '\x1b[' not in out
-    assert out.splitlines()[0].strip().startswith('━ 남은 양')
+    assert out.splitlines()[0].strip().startswith('━ 남은 양 · ┃')
     a = line_of(out, 'sample-a')
     assert re.search(r'[━┃]+[─┃]+  62% ', a) and '43%◀' in a, a
     # 미보고가 없으면 범례에서 '? 미보고' 도 빠진다
@@ -677,3 +673,36 @@ def test_리셋이_지나_추정한_값에는_눈금이_없다(tmp_path):
 def test_리셋_칸은_24시간_안이면_상대_시간(tmp_path):
     _, out = render(tmp_path, [('claude:near', row(50, 3 * 60, 10, 200, 10)), ('claude:far', row(50, 3 * 1440, 10, 200, 10))])
     assert line_of(out, 'near').rstrip().endswith('↻3시간') and not line_of(out, 'far').rstrip().endswith('시간')
+
+
+def test_120열이면_codex_덧말이_모두_보이고_낡은_값_메모는_반쯤_잘리지_않는다(tmp_path):
+    # 2026-12-02 지휘소 실제 화면: 120열에서 codex 덧말 'BMC 2 · Team · 리셋권 3' 이 통째로 빠졌다(폭 계산이 덧말을 안 셈)
+    accts = [('claude:sample-long-a', row(64, 226, None, None, 100)), ('claude:sample-b', row(7, 8086, None, None, 6)),
+             ('claude:sample-c', row(8, 7546, 6, 246, 16)), ('claude:sample-d', row(40, 2566, 11, 216, 57)),
+             ('codex:cx-team-a', row(0, 10039, note='Work 2 · Team · 리셋권 3')),
+             ('codex:cx-team-b', row(5, 9816, note='Work · Team · 리셋권 3')),
+             ('codex:cx-pro', row(28, 9871, note='Pro · 리셋권 2'))]
+    shots, _ = drive(tmp_path, accts, ['q'], cols=120)
+    frame = last_frame(shots[0])
+    for name, note in (('cx-team-a', 'Work 2 · Team · 리셋권 3'), ('cx-team-b', 'Work · Team · 리셋권 3'), ('cx-pro', 'Pro · 리셋권 2')):
+        l = next(x for x in frame if f') {name}' in x)
+        assert l.rstrip().endswith(note), l
+    assert re.search('━━━━━━━━━━|[━─┃]{10}', next(x for x in frame if ') cx-pro' in x))   # 막대는 10칸 그대로
+    assert all(width(l) < 120 for l in frame)
+
+
+def test_낡은_값_메모가_안_들어가면_줄_끝이_아니라_아래_줄로(tmp_path):
+    raw = row(40, 2566, 11, 216, 57)
+    ccp_usage.set_metadata(raw, {'observed': time.time() - 4 * 60})       # 4분 전 값 → 메모가 붙는다
+    shots, _ = drive(tmp_path, [('claude:sample-a', raw), ('claude:sample-b', row(10, 3000, 10, 100, 10))], ['q'], cols=80)
+    frame = last_frame(shots[0])
+    a = next(l for l in frame if ') sample-a' in l)
+    assert '…' not in a and re.search(r'\d\d:\d\d$', a.rstrip()), a      # '금 12:00…' 처럼 반쯤 잘리지 않는다
+    assert any(l.strip() == 'sample-a · 4분 전 값' for l in frame), frame  # 메모는 아래 줄에 통째로
+
+
+def test_자리가_모자라면_15퍼센트_경고보다_codex_덧말을_남긴다(tmp_path):
+    shots, _ = drive(tmp_path, GRID[:4] + [('codex:cx-a', row(5, 6000)),
+                                           ('codex:cx-b', row(80, 1000, 92, 30, note='Pro · 리셋권 2'))], ['q'], cols=120)
+    b = next(l for l in last_frame(shots[0]) if ') cx-b' in l)
+    assert b.rstrip().endswith('Pro · 리셋권 2') and '…' not in b, b

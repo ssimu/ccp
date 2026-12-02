@@ -10,10 +10,10 @@ When one account hits its quota you move to another, and **conversation history,
 One screen shows how much each account has left. Codex CLI accounts appear in the same menu.
 
 ```
-  ━ left · ◀ limiting now · ✕ used up · ★ pick · ┃ time elapsed in the reset window (right end = resets soon)
+  ━ left · ┃ time elapsed in the reset window (right end = resets soon) · ◀ limiting · ✕ used up
  Claude               usable  weekly left       5h left                Fable left        reset (limiting)
-▸ ★  1) team             43%  ━━━━━━──┃─  62%   ━━━━━━━━┃─  93%  ↻45m  ━━━━────┃─  43%◀  Fr 02:29
-     0) default          85%  ━━━━┃━━━──  85%◀  ━━━┃━━━━━─  90%        ━━━━┃━━━━━  95%   Su 21:09
+▸ ★  1) team             43%  ━━━━━━──┃─  62%   ━━━━━━━━┃─  93%  ↻45m  ━━━━────┃─  43%◀  Fr 02:45
+     0) default          85%  ━━━━┃━━━──  85%◀  ━━━┃━━━━━─  90%        ━━━━┃━━━━━  95%   Su 21:25
      2) personal          0%  ━━━━━┃━━──  80%   ──────┃─── ✕ 0%        ━━━━━┃━───  70%   ↻2h
   pick 1) team — resets first — unused quota is lost
   Enter = 1) team · d details (bar per limit) · t reset calendar · ↑↓ move · a add · e edit · x delete · q close
