@@ -297,10 +297,15 @@ def test_renderer_shows_session_unreported_not_new_window(tmp_path):
     row = ['34', '3943', '', '', 'Fable', '62', 'ok', '11/10 08:00', '', '10080', '300', '']
     (tmp_path / '0').write_text('\t'.join(row))
     renderer = Path(ccp_usage.__file__).with_name('ccp_render.py')
-    env = dict(os.environ, CCP_LANG='ko')
+    env = dict(os.environ, CCP_LANG='ko', CCP_RENDER_VIEW='detail')     # 한도별 칸은 'd'(자세히) 화면에 있다
     result = subprocess.run([sys.executable, str(renderer), str(tmp_path), '-', '', 'claude:test'], capture_output=True, text=True, check=True, env=env)
     # 2026-11-24: 빈칸(미보고)은 '리셋됨 · 추정'으로 보인다 — 확정값인 '새 창'(API 가 0 을 줌)과는 여전히 다른 글이다.
     assert '추정' in result.stdout and '새 창' not in result.stdout and '조회 실패' not in result.stdout
+    # 기본 화면: 세션 미보고는 제한 없음으로 보고, 5시간이 막는다고 말하지 않는다
+    env['CCP_RENDER_VIEW'] = 'simple'
+    result = subprocess.run([sys.executable, str(renderer), str(tmp_path), '-', '', 'claude:test'], capture_output=True, text=True, check=True, env=env)
+    assert '38%' in result.stdout and 'Fable 한도가 막음' in result.stdout
+    assert '5시간' not in result.stdout and '새 창' not in result.stdout and '조회 실패' not in result.stdout
 
 
 def test_신선한_스냅숏에는_cache_메모가_없고_낡으면_붙는다(monkeypatch, tmp_path):

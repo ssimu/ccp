@@ -62,8 +62,8 @@ def _fake_rows(tmp):
         (Path(tmp) / str(i)).write_text("\t".join(r))
 
 
-def _render(lang, tmp, mode="-"):
-    env = dict(os.environ, CCP_LANG=lang, CCP_CONFIG_DIR=tmp)
+def _render(lang, tmp, mode="-", view="simple"):
+    env = dict(os.environ, CCP_LANG=lang, CCP_CONFIG_DIR=tmp, CCP_RENDER_VIEW=view)
     return subprocess.run([sys.executable, str(ROOT / "ccp_render.py"), tmp, mode, "", "claude:x", "claude:team", "claude:old", "codex:work"],
                           capture_output=True, text=True, env=env)
 
@@ -71,16 +71,19 @@ def _render(lang, tmp, mode="-"):
 def test_렌더러가_네_언어로_돈다():
     want = {"ko": "지금 쓸 수 있음", "en": "available now", "ja": "今使える", "zh": "现在可用"}
     for lang in ccp_i18n.LANGS:
+        head = ccp_i18n.t("sv_head", lang, tool="Claude")
         with tempfile.TemporaryDirectory() as tmp:
             _fake_rows(tmp)
             for mode in ("-", "num"):
-                r = _render(lang, tmp, mode)
-                assert r.returncode == 0, (lang, mode, r.stderr)
-                assert want[lang] in r.stdout, (lang, mode, r.stdout[:500])
-                assert "KeyError" not in r.stderr
-            # 표 보기도
+                # 기본 화면 · 리셋 달력 · 자세히(그래프)
+                for view, expect in (("simple", head), ("cal", head), ("detail", want[lang])):
+                    r = _render(lang, tmp, mode, view)
+                    assert r.returncode == 0, (lang, mode, view, r.stderr)
+                    assert expect in r.stdout, (lang, mode, view, r.stdout[:500])
+                    assert "KeyError" not in r.stderr
+            # 자세히 화면의 표 보기도
             (Path(tmp) / "view").write_text("table")
-            r = _render(lang, tmp)
+            r = _render(lang, tmp, view="detail")
             assert r.returncode == 0 and want[lang] in r.stdout, (lang, r.stderr)
 
 

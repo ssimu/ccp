@@ -1,0 +1,289 @@
+"""기본 화면(계정마다 숫자 하나 + 이유 한 마디)·같은 계정 합치기·d/t/x 키 — 합성 계정만 쓴다."""
+import base64
+import datetime as dt
+import json
+import os
+import pty
+import re
+import select
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import ccp_codex  # noqa: E402
+import ccp_usage  # noqa: E402
+
+ANSI = re.compile(r'\033\[[0-9;?]*[A-Za-z]')
+
+
+def stamp(mins):
+    return (dt.datetime.now() + dt.timedelta(minutes=mins)).strftime('%m/%d %H:%M')
+
+
+def row(w, wm, s=None, sm=None, mp=None, st='ok', note=''):
+    # 숫자는 '쓴 양'(%). 화면은 남은 양(100-값). s=None 은 세션 미보고(codex 는 주간만).
+    return [str(w), str(wm), '' if s is None else str(s), '' if sm is None else str(sm),
+            'Fable' if mp is not None else '', '' if mp is None else str(mp), st,
+            stamp(wm), stamp(sm) if sm else '', '10080', '300', note]
+
+
+def setup(tmp_path, accounts, ids=None):
+    for i, (_, raw) in enumerate(accounts):
+        (tmp_path / str(i)).write_text('\t'.join(raw))
+    for i, ident in (ids or {}).items():
+        (tmp_path / f'{i}.id').write_text(ident + '\n')
+    return [s for s, _ in accounts]
+
+
+def render(tmp_path, accounts, ids=None, view=None, mode='num', lang='ko', cur=''):
+    specs = setup(tmp_path, accounts, ids)
+    env = dict(os.environ, HOME=str(tmp_path), CCP_CONFIG_DIR=str(tmp_path), CCP_LANG=lang)
+    env.pop('CCP_RENDER_VIEW', None)
+    if view:
+        env['CCP_RENDER_VIEW'] = view
+    out = subprocess.run([sys.executable, str(ROOT / 'ccp_render.py'), str(tmp_path), mode, cur, *specs],
+                         env=env, text=True, capture_output=True, check=True).stdout
+    meta = dict(l.split('\t', 1) for l in (tmp_path / '_meta').read_text().splitlines() if l.startswith('rec'))
+    return int(meta['rec']), out
+
+
+def line_of(out, name):
+    return next(l for l in out.splitlines() if re.search(rf'\) {re.escape(name)}\b', l))
+
+
+# ── 숫자 하나 = 세 한도 중 가장 적게 남은 것 ────────────────────────────────
+
+def test_줄마다_숫자는_세_한도의_최소이고_무엇이_막는지_적는다(tmp_path):
+    _, out = render(tmp_path, [
+        ('claude:alpha', row(38, 5000, 20, 100, 57)),     # 남음 62 / 80 / 43 → 43, Fable
+        ('claude:beta', row(4, 7000, 10, 200, 6)),        # 남음 96 / 90 / 94 → 90, 5시간
+        ('claude:gamma', row(30, 6000, 5, 200, 10)),      # 남음 70 / 95 / 90 → 70, 주간
+    ])
+    a, b, g = line_of(out, 'alpha'), line_of(out, 'beta'), line_of(out, 'gamma')
+    assert ' 43%' in a and 'Fable 한도가 막음' in a and '62%' not in a
+    assert ' 90%' in b and '5시간 한도가 막음' in b and '(주간 96%)' in b   # 5시간이 막으면 그 뒤 주간이 얼마인지
+    assert ' 70%' in g and '주간 한도가 막음' in g
+    # 줄마다 퍼센트 숫자는 하나(5시간이 막을 때 덧붙는 주간 % 를 빼면)
+    assert len(re.findall(r'\d+%', a)) == 1 and len(re.findall(r'\d+%', g)) == 1
+
+
+def test_리셋은_24시간_안이면_N시간_뒤_넘으면_요일_시각(tmp_path):
+    _, out = render(tmp_path, [
+        ('claude:near', row(50, 4 * 60 + 10, 10, 100, 10)),     # 주간이 막음, 4시간 뒤
+        ('claude:far', row(50, 3 * 1440, 10, 100, 10)),         # 주간이 막음, 3일 뒤
+        ('claude:sess', row(5, 3 * 1440, 60, 90, 5)),           # 5시간이 막음, 2시간 뒤 '풀림'
+    ])
+    assert '4시간 뒤 리셋' in line_of(out, 'near')
+    far = dt.datetime.now() + dt.timedelta(minutes=3 * 1440)
+    wd = '월화수목금토일'[far.weekday()]
+    assert re.search(rf'{wd} \d\d:\d\d 리셋', line_of(out, 'far'))
+    assert '2시간 뒤 풀림' in line_of(out, 'sess')
+    assert '·' not in line_of(out, 'far').split('막음')[1].split('리셋')[0]   # '3일12시간 뒤 · 12/7(월)' 같은 긴 표기는 없다
+
+
+def test_기본_화면에는_달력과_범례가_없고_리셋_시각이_한_번만_나온다(tmp_path):
+    rec, out = render(tmp_path, [
+        ('claude:alpha', row(38, 3000, 20, 100, 57)),
+        ('claude:beta', row(4, 7000, 10, 200, 6)),
+    ])
+    assert '주간 리셋 시점' not in out and '┃' not in out and '┼' not in out and '막대 =' not in out
+    # 리셋 시각은 줄마다 한 번(막는 한도의 것)
+    for name in ('alpha', 'beta'):
+        assert len(re.findall(r'\d\d:\d\d|\d+시간 뒤|\d+분 뒤', line_of(out, name))) == 1
+    # 't' 는 달력 + 기본 목록, 'd' 는 한도별 막대
+    _, cal = render(tmp_path, [('claude:alpha', row(38, 3000, 20, 100, 57)), ('claude:beta', row(4, 7000, 10, 200, 6))], view='cal')
+    assert '주간 리셋 시점' in cal and '한도 중 가장 적게 남은 것' in cal
+    _, det = render(tmp_path, [('claude:alpha', row(38, 3000, 20, 100, 57)), ('claude:beta', row(4, 7000, 10, 200, 6))], view='detail')
+    assert '┃' in det and '주간 리셋 시점' not in det
+
+
+# ── 추천 이유 — 기준(rate)은 그대로, 말만 붙인다 ──────────────────────────
+
+def test_리셋이_먼저인_계정을_추천하면_그_이유를_적는다(tmp_path):
+    # 2026-12-01 화면(이름만 가짜): 96% 남은 계정 대신 43% 남은 계정을 추천해 틀려 보였다 — 리셋이 먼저라 안 쓰면 버려진다.
+    rec, out = render(tmp_path, [
+        ('claude:roomy', row(4, int(5.5 * 1440), 10, 200, 4)),     # 90%(5시간), 리셋 5일 뒤
+        ('claude:soon', row(38, 1440 + 60, 20, 100, 57)),          # 43%(Fable), 리셋 하루 뒤
+    ])
+    assert rec == 1
+    assert '← 추천: 리셋이 가장 먼저라 안 쓰면 버려짐' in line_of(out, 'soon')
+    assert '추천' not in line_of(out, 'roomy')
+
+
+def test_리셋이_같으면_가장_많이_남음이_이유(tmp_path):
+    rec, out = render(tmp_path, [
+        ('claude:alpha', row(70, 3000, 10, 100, 70)),
+        ('claude:beta', row(20, 3000, 10, 100, 20)),
+    ])
+    assert rec == 1 and '가장 많이 남음' in line_of(out, 'beta')
+
+
+def test_쓸_수_있는_계정이_하나면_그렇게_적는다(tmp_path):
+    rec, out = render(tmp_path, [
+        ('codex:alpha', row(5, 4000)),
+        ('codex:beta', row(100, 600)),
+    ])
+    assert rec == 0 and '쓸 수 있는 곳이 여기뿐' in line_of(out, 'alpha')
+    beta = line_of(out, 'beta')
+    assert beta.lstrip().startswith('✕') and '주간 소진' in beta and '10시간 뒤 풀림' in beta
+
+
+def test_모델만_소진이면_다른_모델로_쓸_양을_적는다(tmp_path):
+    _, out = render(tmp_path, [('claude:alpha', row(63, 900, 0, None, 100)), ('claude:beta', row(10, 3000, 10, 100, 10))])
+    a = line_of(out, 'alpha')
+    assert ' 0%' in a and 'Fable 소진' in a and '다른 모델로는 37%' in a and '15시간 뒤 풀림' in a
+
+
+# ── 같은 계정 ─────────────────────────────────────────────────────────────
+
+def test_식별자가_같은_프로필은_한_줄로_합친다(tmp_path):
+    accts = [('codex:기본', row(100, 600)), ('codex:bmc', row(100, 600)), ('codex:bmc2', row(5, 4000))]
+    _, out = render(tmp_path, accts, ids={0: 'codex:aaaa', 1: 'codex:aaaa', 2: 'codex:bbbb'})
+    assert '같은 계정: 1) bmc' in line_of(out, '기본')
+    assert not any(re.search(r'\) bmc\s', l) for l in out.splitlines() if '같은 계정' not in l)
+
+
+def test_숫자가_같아도_식별자가_없으면_합치지_않는다(tmp_path):
+    accts = [('codex:기본', row(100, 600)), ('codex:bmc', row(100, 600))]
+    _, out = render(tmp_path, accts)
+    assert '같은 계정' not in out and line_of(out, '기본') and line_of(out, 'bmc')
+    _, out = render(tmp_path, accts, ids={0: 'codex:aaaa', 1: 'codex:cccc'})
+    assert '같은 계정' not in out
+
+
+def test_도구가_다르면_식별자가_같아도_합치지_않는다(tmp_path):
+    accts = [('claude:alpha', row(10, 3000, 10, 100, 10)), ('codex:alpha2', row(10, 3000))]
+    _, out = render(tmp_path, accts, ids={0: 'x', 1: 'x'})
+    assert '같은 계정' not in out
+
+
+def test_claude_식별자는_사용자와_조직이_둘_다_같아야_같다(tmp_path):
+    def prof(name, acct, org):
+        d = tmp_path / name
+        d.mkdir()
+        o = {'accountUuid': acct} if org is None else {'accountUuid': acct, 'organizationUuid': org}
+        (d / '.claude.json').write_text(json.dumps({'oauthAccount': o}))
+        return str(d)
+    a = ccp_usage.ident(prof('a', 'user-1', 'org-1'))
+    b = ccp_usage.ident(prof('b', 'user-1', 'org-1'))
+    c = ccp_usage.ident(prof('c', 'user-1', 'org-2'))      # 같은 사람, 다른 조직 = 한도 따로
+    assert a and a == b and a != c
+    assert ccp_usage.ident(prof('d', 'user-1', None)) == ''
+    assert ccp_usage.ident(str(tmp_path / 'none')) == ''
+    assert 'user-1' not in a and 'org-1' not in a            # 원래 값은 내보내지 않는다
+
+
+def test_codex_식별자는_워크스페이스와_사용자가_둘_다_같아야_같다(tmp_path):
+    def prof(name, acct, user):
+        d = tmp_path / name
+        d.mkdir()
+        claims = {'https://api.openai.com/auth': {'chatgpt_account_id': acct, 'chatgpt_user_id': user}}
+        payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip('=')
+        (d / 'auth.json').write_text(json.dumps({'tokens': {'account_id': acct, 'id_token': f'h.{payload}.s'}}))
+        return str(d)
+    a = ccp_codex.ident(prof('a', 'ws-1', 'u-1'))
+    b = ccp_codex.ident(prof('b', 'ws-1', 'u-1'))
+    c = ccp_codex.ident(prof('c', 'ws-2', 'u-1'))
+    assert a and a == b and a != c and 'ws-1' not in a
+    (tmp_path / 'key').mkdir()
+    (tmp_path / 'key' / 'auth.json').write_text(json.dumps({'OPENAI_API_KEY': 'sk-x', 'tokens': None}))
+    assert ccp_codex.ident(str(tmp_path / 'key')) == ''
+
+
+# ── 좁은 화면·낡은 값 ─────────────────────────────────────────────────────
+
+def test_80열에서도_줄이_넘치지_않고_낡은_값_표시는_남는다(tmp_path, monkeypatch):
+    import contextlib
+    import io
+    import runpy
+    import shutil
+    import unicodedata
+
+    class Terminal(io.StringIO):
+        def isatty(self):
+            return True
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('CCP_CONFIG_DIR', str(tmp_path))
+    monkeypatch.setenv('CCP_LANG', 'ko')
+    monkeypatch.delenv('CCP_RENDER_VIEW', raising=False)
+    monkeypatch.setattr(shutil, 'get_terminal_size', lambda *a: os.terminal_size((80, 24)))
+    for i in range(6):
+        (tmp_path / str(i)).write_text('\t'.join(row(63, 900, 0, None, 100, st='stale', note='cache 12/01 08:00')))
+    monkeypatch.setattr(sys, 'argv', [str(ROOT / 'ccp_render.py'), str(tmp_path), '-', ''] + [f'claude:sample{i}' for i in range(6)])
+    out = Terminal()
+    with contextlib.redirect_stdout(out), pytest.raises(SystemExit):
+        runpy.run_path(str(ROOT / 'ccp_render.py'), run_name='__main__')
+    lines = ANSI.sub('', out.getvalue()).splitlines()
+    assert len(lines) <= 24
+    assert all(sum(2 if unicodedata.east_asian_width(c) in 'WF' else 1 for c in l) < 80 for l in lines)
+    assert sum('cache 12/01 08:00' in l for l in lines) == 6
+
+
+# ── 키: d 자세히 · t 달력 · x 삭제 · 엔터 ───────────────────────────────────
+
+def drive(tmp_path, accounts, keys):
+    """가짜 터미널에서 메뉴를 띄우고 keys 를 하나씩 누른다. (화면 글, _meta) 를 돌려준다."""
+    specs = setup(tmp_path, accounts)
+    env = dict(os.environ, HOME=str(tmp_path), CCP_CONFIG_DIR=str(tmp_path), CCP_LANG='ko', COLUMNS='120', LINES='40')
+    env.pop('CCP_RENDER_VIEW', None)
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execve(sys.executable, [sys.executable, str(ROOT / 'ccp_render.py'), str(tmp_path), 'num', '', *specs], env)
+    buf = b''
+
+    def pump(wait):
+        nonlocal buf
+        end = time.time() + wait
+        while time.time() < end:
+            r, _, _ = select.select([fd], [], [], 0.05)
+            if r:
+                try:
+                    chunk = os.read(fd, 65536)
+                except OSError:
+                    return
+                if not chunk:
+                    return
+                buf += chunk
+    pump(1.0)
+    shots = []
+    for k in keys:
+        mark = len(buf)
+        os.write(fd, k.encode())
+        pump(0.6)
+        shots.append(ANSI.sub('', buf[mark:].decode('utf-8', 'replace')))
+    pump(1.0)
+    os.waitpid(pid, 0)
+    os.close(fd)
+    return shots, (tmp_path / '_meta').read_text()
+
+
+ACCTS = [('claude:기본', row(10, 3000, 10, 100, 10)), ('claude:alpha', row(5, 900, 5, 100, 5))]
+
+
+def test_d_는_자세히_t_는_달력_다시_누르면_기본_화면(tmp_path):
+    shots, meta = drive(tmp_path, ACCTS, ['d', 'd', 't', 'q'])
+    assert '┃' in shots[0] and '주간 남음' in shots[0]                 # d: 한도별 막대
+    assert '한도 중 가장 적게 남은 것' in shots[1] and '┃' not in shots[1]  # d 다시: 기본 화면
+    assert '주간 리셋 시점' in shots[2]                                 # t: 달력
+    assert 'sel\t-1' in meta and 'act' not in meta                      # 아무것도 지우지 않았다
+
+
+def test_x_는_고른_줄을_지우고_d_는_지우지_않는다(tmp_path):
+    shots, meta = drive(tmp_path, ACCTS, ['d', 'x'])
+    assert 'act\tdel\tclaude\talpha' in meta
+
+
+def test_자세히_화면에서도_엔터는_고른_계정을_연다(tmp_path):
+    _, meta = drive(tmp_path, ACCTS, ['d', '\r'])
+    assert 'sel\t1' in meta and 'act' not in meta
+
+
+def test_기본_화면_맨_아래는_키_안내_한_줄(tmp_path):
+    shots, _ = drive(tmp_path, ACCTS, ['j', 'q'])
+    tail = [l for l in shots[0].splitlines() if l.strip()][-1]
+    assert '엔터 = 0) 기본' in tail and 'd 자세히' in tail and 't 리셋 달력' in tail and 'x 삭제' in tail

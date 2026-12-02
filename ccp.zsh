@@ -148,8 +148,11 @@ _ccp_collect() {
   for i in {1..${#_CCP_TOOLS}}; do
     if [[ "${_CCP_TOOLS[$i]}" == codex ]]; then
       ( _cxp_usage_one "${_CCP_DIRS[$i]}" > "$tmp/$((i-1))" ) &
+      # 같은 계정 판정 근거(계정 식별자의 해시) — 렌더러가 같은 계정 줄을 합친다. 로컬 파일만 읽는다.
+      ( python3 "$_CCP_HOME/ccp_codex.py" ident "${_CCP_DIRS[$i]:-$HOME/.codex}" > "$tmp/$((i-1)).id" 2>/dev/null ) &
     else
       ( _ccp_usage_one "${_CCP_DIRS[$i]}" > "$tmp/$((i-1))" ) &
+      ( python3 "$_CCP_HOME/ccp_usage.py" ident "${_CCP_DIRS[$i]}" > "$tmp/$((i-1)).id" 2>/dev/null ) &
     fi
   done
   wait
@@ -535,8 +538,16 @@ ccp() {
         _ccp_t z_select $((${#_CCP_NAMES}-1))
       fi
       read -r sel
-      # a / e N / d N — 터미널이 아닐 때의 관리 동작
-      if [[ "$sel" == [aA] || "$sel" == [eEdD]\ <-> ]]; then
+      # d / t 혼자 = 자세히(한도별 막대) / 리셋 달력을 다시 그리고 또 묻는다. 'd N' 은 아래에서 삭제다(숫자가 붙어야 삭제).
+      while [[ "$sel" == [dDtT] ]]; do
+        CCP_RENDER_VIEW="$([[ $sel == [dD] ]] && echo detail || echo cal)" _ccp_render "$tmp" num "$(_ccp_current)" "${_CCP_SPECS[@]}"
+        _ccp_tl z_quit
+        if [[ -n "$rec" && "$rec" != "-1" ]]; then _ccp_t z_select_rec $((${#_CCP_NAMES}-1)) "$rec" "${_CCP_NAMES[$((rec+1))]}"
+        else _ccp_t z_select $((${#_CCP_NAMES}-1)); fi
+        read -r sel
+      done
+      # a / e N / d N (x N 도 삭제 — 터미널 메뉴의 삭제 키와 맞춤) — 터미널이 아닐 때의 관리 동작
+      if [[ "$sel" == [aA] || "$sel" == [eEdDxX]\ <-> ]]; then
         local k="${sel[1]:l}" n="${sel#* }" atool aname
         if [[ "$k" == a ]]; then rm -rf "$tmp"; _ccp_menu_action add; ccp; return; fi
         (( n >= 0 && n < ${#_CCP_NAMES} )) || { rm -rf "$tmp"; _ccp_tl z_out_of_range "$n" >&2; return 1; }

@@ -47,7 +47,10 @@ for i,nm in enumerate(names):
     p=(raw.split('\t')+['']*12)[:12]
     if tools[i]=='claude': p=normalize(p)
     mm,mt=model_reset(p)
-    rows.append(dict(i=i,name=nm,tool=tools[i],w=gi(p[0]),wm=gi(p[1]),s=gi(p[2]),sm=gi(p[3]),
+    # <i>.id = 계정 식별자의 해시(ccp_usage.py ident / ccp_codex.py ident 가 만든다). 없으면 빈 칸 — 합치지 않는다.
+    try: ident=open(os.path.join(tmp,f'{i}.id')).read().strip()
+    except Exception: ident=''
+    rows.append(dict(ident=ident,i=i,name=nm,tool=tools[i],w=gi(p[0]),wm=gi(p[1]),s=gi(p[2]),sm=gi(p[3]),
                      mn=p[4] or '',mp=gi(p[5]),st=p[6] or 'fail',wt=p[7],stt=p[8],
                      ww=gi(p[9]) or 7*1440,sw=gi(p[10]) or 5*60,extra=display_note(p,show_age=True) if tools[i]=='claude' else p[11],
                      mm=mm,mt=mt,estimated=bool(note_parts(p)[1].get('estimated')),
@@ -71,12 +74,13 @@ mlabel=next((r['mn'] for r in rows if r['mn']),t('model'))
 WEEKLY=t('weekly'); SESSION=t('session')
 for r in rows:
     if r['st'] not in ('ok','stale'):
-        r['grp']=3; r['slack']=-1; r['rate']=-1; r['remain']=None; r['lowk']=None; r['bind']=WEEKLY; r['bindp']=None; r['flag']=False; continue
+        r['grp']=3; r['slack']=-1; r['rate']=-1; r['remain']=None; r['lowk']=None; r['bk']=None; r['bind']=WEEKLY; r['bindp']=None; r['flag']=False; continue
     w=r['w'] if r['w'] is not None else 0
     s=r['s'] if r['s'] is not None else 0
-    cands=[(100-w,WEEKLY),(100-s,SESSION)]
-    if r['mp'] is not None: cands.append((100-r['mp'],mlabel))
-    r['slack'],r['lowk']=min(cands,key=lambda c:c[0])
+    # bk = 막는 한도의 종류(w 주간 · s 5시간 · m 모델) — 기본 화면이 '무엇이 막는지' 를 말할 때 쓴다
+    cands=[(100-w,WEEKLY,'w'),(100-s,SESSION,'s')]
+    if r['mp'] is not None: cands.append((100-r['mp'],mlabel,'m'))
+    r['slack'],r['lowk'],r['bk']=min(cands,key=lambda c:c[0])
     mrem=100-r['mp'] if r['mp'] is not None else 100
     r['remain']=min(100-w, mrem)
     # bind = 주간·모델 중 먼저 막는 한도. 주간 50%인데 Fable 97%면 실제 남은 건 Fable 3%다.
@@ -106,6 +110,16 @@ def _pick(pool):
 RECS={t:_pick([r for r in rows if r['tool']==t]) for t in TOOLS}
 for r in rows: r['is_rec']=any(r is x for x in RECS.values() if x is not None)
 HASTOOL=[t for t in TOOLS if any(r['tool']==t for r in rows)]
+
+# 같은 계정을 가리키는 프로필(예: codex 기본과 같은 로그인을 쓰는 프로필)은 기본 화면에서 한 줄로 합친다.
+# 근거는 계정 식별자(<i>.id)뿐이다 — 숫자가 우연히 같다고 합치지 않는다. 정렬상 먼저 오는 줄이 대표.
+_first={}
+for r in rows:
+    r['aliases']=[]; r['alias_of']=None
+    if not r['ident']: continue
+    k=(r['tool'],r['ident'])
+    if k in _first: r['alias_of']=_first[k]; _first[k]['aliases'].append(r)
+    else: _first[k]=r
 # 메뉴에서 엔터를 눌렀을 때의 기본값. ccp 의 본체는 claude 라 그쪽을 먼저 본다.
 rec=RECS.get('claude') or RECS.get('codex')
 
@@ -467,8 +481,6 @@ def chart_header():
 
 def build_chart(hl_idx):
     lines=['']+chart_header()
-    global LEGN
-    LEGN=len(lines)
     seen=set(); curtool=None
     for k,r in enumerate(rows):
         g=r['grp']
@@ -535,27 +547,125 @@ def timeline_lines():
     out.append('')
     return out
 
+# ── 기본 화면: 계정마다 숫자 하나 + 이유 한 마디 ─────────────────────────────
+# 숫자 = 지금 실제로 쓸 수 있는 양 = min(주간, 5시간, 모델) 남은 양(slack). 막대 셋 중 최소를 사람이 찾지 않게 한다.
+# 이유 = 무엇이 막는지 + 그 한도가 언제 차는지(24시간 안이면 'N시간 뒤', 넘으면 '요일 HH:MM').
+# 추천 줄에는 왜 추천인지 한 마디. 추천 기준(rate)은 그대로 — 표시만 한다.
+# 한도별 막대는 'd'(자세히), 7일 리셋 달력은 't' 로 연다(2026-12-01 사용자: 기본 화면에서 리셋 시각이 세 번 나와 헷갈린다).
+MODE=os.environ.get('CCP_RENDER_VIEW') or 'simple'
+if MODE not in ('simple','detail','cal'): MODE='simple'
+SBARW=10 if COLS>=76 else 5
+
+def lim_label(k): return {'w':t('lim_weekly'),'s':t('lim_session'),'m':mlabel}[k]
+def lim_reset(r,k): return {'w':(r['wm'],r['wt']),'s':(r['sm'],r['stt']),'m':(r['mm'],r['mt'])}[k]
+def short_when(m,ts):
+    # 24시간 안: '4시간 뒤' / '40분 뒤'.  넘으면: '목 17:00'(요일이 날짜보다 짧고, 7일 창 안에서는 겹치지 않는다).
+    if m is None: return ''
+    if m<=0: return t('soon')
+    if m<60: return t('sv_in_m',m=m)
+    if m<1440: return t('sv_in_h',h=max(1,int(round(m/60))))
+    at=_dt.datetime.now()+_dt.timedelta(minutes=m)
+    tm=ts.split(' ')[1] if ts and ' ' in ts else at.strftime('%H:%M')
+    return t('sv_wd',wd=weekday(at.weekday()),t=tm)
+def num_name(r): return f'{r["i"]}) {r["name"]}' if numbered else r['name']
+
+def rec_why(r):
+    # 추천 이유. 기준은 rate=쓸 수 있는 양/리셋까지 시간 — 그중 사람이 바로 납득하는 쪽을 말로 고른다.
+    pool=[x for x in rows if x['tool']==r['tool'] and x['grp']==0 and x['slack']>LOW and x['alias_of'] is None]
+    if len(pool)<=1: return t('why_only')
+    bm=lambda x: x['bm'] if x['bm'] is not None else BIG
+    if bm(r)<=min(bm(x) for x in pool) and any(bm(x)>bm(r) for x in pool): return t('why_soonest')
+    if r['slack']>=max(x['slack'] for x in pool): return t('why_most')
+    return t('why_rate')
+
+def simple_parts(r):
+    """(막대에 그릴 남은 %, 이유, 리셋, 덧말 [(글, 색)]).  막대가 None 이면 ✕ 줄(못 씀)."""
+    more=[]
+    if r['st'] not in ('ok','stale'):
+        why=t('keychain_locked') if r['extra']=='keychain-locked' else (t('nologin') if r['st']=='nologin' else t('query_fail'))
+        return None,why,'',more
+    if r['grp']==2:
+        return None,t('sv_out',k=t('lim_weekly')),t('sv_frees',w=short_when(r['wm'],r['wt'])) if r['wm'] is not None else '',more
+    k=r['bk']; m,ts=lim_reset(r,k); when_=short_when(m,ts)
+    nlim=1+(r['s'] is not None)+(r['mp'] is not None)
+    if r['slack']<=0:
+        why=t('sv_out',k=lim_label(k)); rs=t('sv_frees',w=when_) if when_ else ''
+        if k=='m':   # 모델 한도만 바닥 — 다른 모델로는 쓸 수 있다
+            other=min(100-(r['w'] or 0),100-(r['s'] or 0))
+            if other>0: more.append((t('sv_other_models',n=other),''))
+    else:
+        why=lim_label(k) if nlim==1 else t('sv_binds',k=lim_label(k))
+        # 5시간 창이 막는 것은 '풀림' — 남은 주간 양이 사라지는 '리셋' 과 다르다(추천 이유의 '리셋이 먼저' 와 헷갈리지 않게)
+        rs=t('sv_frees' if k=='s' else 'sv_reset',w=when_) if when_ else ''
+    if k=='s' and r['w'] is not None: more.append((t('sv_weekly_left',n=100-r['w']),''))
+    return max(r['slack'],0),why,rs,more
+
+def simple_tail(r):
+    out=[]
+    if r['is_rec']: out.append((t('sv_rec',why=rec_why(r)),'1;32'))
+    elif r['grp']==0 and 0<r['slack']<=LOW: out.append((t('sv_low',low=LOW),'33'))
+    if r['aliases']: out.append((t('sv_same',who=', '.join(num_name(a) for a in r['aliases'])),'2'))
+    if cur and r['tool']==cur_tool and (r['name']==cur or any(a['name']==cur for a in r['aliases'])): out.append((t('sv_current'),'1'))
+    if r['tool']!='claude' and r['extra']: out.append((r['extra'],'2'))      # codex: 워크스페이스 · 요금제
+    return out
+def stale_note(r):
+    # claude 의 메모 = 낡은 값/추정과 관측 시각. 숫자를 믿어도 되는지가 걸린 말이라 잘리면 따로 한 줄로 낸다.
+    return r['extra'] if r['tool']=='claude' and r['extra'] and r['extra']!='keychain-locked' else ""
+
+def simple_row(r,hl,whyw,rsw):
+    base,dim,is_rec=row_style(r)
+    pct,why,rs,more=simple_parts(r)
+    numc=(f'{r["i"]})'.rjust(NUMW-1)+' ') if numbered else ''
+    tail=simple_tail(r)
+    if pct is None:
+        # 못 쓰는 계정은 막대 없이 한 줄: ✕ 번호) 이름 · 이유 · 언제 풀리는지
+        segs=[('  ✕ '+numc+pad(r['name'],NAMEW),base),(why+(' · '+rs if rs else ''),base)]
+    else:
+        b=(pbar(pct,SBARW) if hl else cbar(pct,SBARW,None,dim))
+        segs=[('  '+('▸ ' if is_rec else '  ')+numc+pad(r['name'],NAMEW),base),(b,''),
+              (' '+rpad(f'{pct}%',4)+'  ',base if dim else remcol(pct)),
+              (pad(why,whyw)+'  ','1;31' if (pct==0 and not dim) else base),(pad(rs,rsw),base)]
+        for txt,c in more: segs.append(('  '+txt,base or c))
+    if stale_note(r): tail=tail[:1]+[(stale_note(r),'2')]+tail[1:]          # 추천 이유 바로 뒤
+    for txt,c in tail: segs.append(('  '+txt,base if (dim and c!='1;32') else c))
+    full=sum(vw(x) for x,_ in segs)
+    return finish(segs,hl),(full>COLS-1 and bool(stale_note(r)))
+
+def build_simple(hl_idx):
+    hr=rows[hl_idx] if hl_idx is not None else None
+    if hr is not None and hr['alias_of'] is not None: hr=hr['alias_of']   # 합쳐진 줄을 고르면 대표 줄이 밝아진다
+    vis=[r for r in rows if r['alias_of'] is None]
+    parts=[simple_parts(r) for r in vis]
+    whyw=min(18,max([dw(p[1]) for p in parts if p[0] is not None]+[0]))
+    rsw=min(16,max([dw(p[2]) for p in parts if p[0] is not None]+[0]))
+    lines=['']; notes=[]; curtool=None
+    for r in vis:
+        if r['tool']!=curtool:
+            first=curtool is None; curtool=r['tool']
+            name=TOOLNAME.get(curtool,curtool)
+            lines.append(C(cut(' '+(t('sv_head',tool=name) if first else name),COLS-1),'1;36'))
+        ln,cutoff=simple_row(r,r is hr,whyw,rsw)
+        lines.append(ln)
+        if cutoff: notes.append(C(cut('    '+cut(r['name'],NAMEW)+' · '+stale_note(r),COLS-1),'2'))
+    return lines+notes+no_rec_lines()
+
+
 FORCED=False
-LEGN=4
-def with_timeline(lines):
-    # 범례 뒤에 타임라인을 끼운다 (LEGN = build_graph 가 찍은 범례 줄 수)
-    return lines[:LEGN]+timeline_lines()+lines[LEGN:]
-def build(hl_idx):
-    global VIEW,FORCED
+def build_detail(hl_idx):
+    # 'd' 화면: 한도별 막대(그래프) 또는 표('v' 로 바꾼다). 리셋 달력은 't' 로 따로.
+    global FORCED
     FORCED=False
     if VIEW=='graph' and PLAN is not None:
-        # 차트는 계정당 한 줄이라 거의 늘 들어간다. 타임라인까지 들어가면 같이, 아니면 차트만.
         g=with_notices(build_chart(hl_idx))
-        if len(with_timeline(g))+2<=ROWS_H: return with_timeline(g)
         if len(g)+2<=ROWS_H: return g
         FORCED=True
     elif VIEW=='graph':
         FORCED=True            # 너무 좁은 터미널 — 차트 폭이 안 나와 표(두 줄 배치)로
-    tbl=with_notices(build_table(hl_idx), table=True)
-    # 표는 범례 2행 뒤에 타임라인을 끼우고, 열 제목(3행째)은 타임라인 다음·계정 행 바로 앞에 둔다
-    h=2
-    tt=tbl[:1+h]+timeline_lines()+tbl[1+h:]
-    return tt if len(tt)+2<=ROWS_H else tbl
+    return with_notices(build_table(hl_idx), table=True)
+def build(hl_idx):
+    if MODE=='detail': return build_detail(hl_idx)
+    if MODE=='cal': return ['']+timeline_lines()+build_simple(hl_idx)[1:]
+    return build_simple(hl_idx)
 
 def with_notices(lines, table=False):
     def append(text):
@@ -603,10 +713,25 @@ NOTICE=None   # 무시된 키에 대한 한 줄 안내. 다음 키를 누르면 
 if all(r['name']==t('default') for r in rows): NOTICE=t('key_empty')   # 첫 설치: 기본만 있을 때
 def target_line(k):
     r=rows[k]
+    if MODE=='simple' and not NOTICE:
+        # 기본 화면의 맨 아래 한 줄 = 범례 겸 키 안내. 엔터가 무엇을 여는지부터.
+        return C(cut('  '+t('sv_keys',rec=f'{r["i"]}) {r["name"]}'),COLS-1),'2')
     head=f'  ▶ {r["i"]}) {r["name"]}  '
     if NOTICE: return C(head,"1")+C(cut(NOTICE,COLS-1-dw(head)),'1;33')
+    if MODE=='cal':
+        return C(head,"1")+C(cut(t('sv_keys_back',view=t('sv_view_cal'),k='t')+' · '+t('key_help',other='d '+t('sv_view_detail')),COLS-1-dw(head)),'2')
     other=(t('key_narrow') if PLAN is None else t('key_forced')) if FORCED else (t('key_table') if VIEW=='graph' else t('key_graph'))
-    return C(head,"1")+C(cut(t('key_help',other=other),COLS-1-dw(head)),'2')
+    return C(head,"1")+C(cut(t('sv_keys_back',view=t('sv_view_detail'),k='d')+' · '+t('key_help',other=other),COLS-1-dw(head)),'2')
+def step(k,d):
+    # 위아래 이동. 기본 화면·달력에서는 합쳐진 줄(같은 계정)을 건너뛴다.
+    for _ in range(len(rows)):
+        k=(k+d)%len(rows)
+        if MODE=='detail' or rows[k]['alias_of'] is None: return k
+    return k
+def redraw_all(n):
+    # 줄 수가 달라지므로 이전 블록을 지우고 다시 그린다
+    sys.stdout.write(f'\033[{n}A'+'\r\033[J'); sys.stdout.flush()
+    return draw(hl,True)
 def draw(k,first):
     lines=build(k)+[target_line(k)]
     out=sys.stdout
@@ -627,23 +752,27 @@ try:
         ch=keys.next()
         NOTICE=None
         if ch in ('esc','q','Q','\x03','\x04','eof'): break   # 단독 Esc/q = 취소
-        elif ch=='up' or ch in ('k','K'): hl=(hl-1)%len(rows)
-        elif ch=='down' or ch in ('j','J'): hl=(hl+1)%len(rows)
+        elif ch=='up' or ch in ('k','K'): hl=step(hl,-1)
+        elif ch=='down' or ch in ('j','J'): hl=step(hl,1)
         elif ch=='other': continue
         elif ch=='enter': sel=rows[hl]['i']; break
         elif ch in ('a','A'): act=('add',); break
-        elif ch in ('e','E','d','D'):
+        elif ch in ('e','E','x','X'):
+            # 삭제는 x — d 는 '자세히'(2026-12-02). 파이프 모드의 'd N' 줄 입력은 zsh 쪽에서 그대로 삭제다.
             if rows[hl]['name']==DEFAULT_NAME:                 # 기본 프로필은 이름을 바꾸거나 지울 수 없다 — 이유를 보여 준다
                 NOTICE=t('key_locked'); n=draw(hl,False); continue
             act=('edit' if ch in ('e','E') else 'del', rows[hl]['tool'], rows[hl]['name']); break
+        elif ch in ('d','D','t','T'):
+            want='detail' if ch in ('d','D') else 'cal'
+            MODE='simple' if MODE==want else want            # 같은 키를 다시 누르면 기본 화면
+            n=redraw_all(n); continue
         elif ch in ('v','V'):
             VIEW='table' if VIEW=='graph' else 'graph'
             try:
                 os.makedirs(os.path.dirname(VIEWF),exist_ok=True); open(VIEWF,'w').write(VIEW)
             except Exception: pass
-            # 줄 수가 달라지므로 이전 블록을 지우고 다시 그린다
-            sys.stdout.write(f'\033[{n}A'+'\r\033[J'); sys.stdout.flush()
-            n=draw(hl,True); continue
+            MODE='detail'                                    # 그래프/표는 자세히 화면의 두 모양이다
+            n=redraw_all(n); continue
         elif len(ch)==1 and ch.isdigit():
             k=next((k for k,r in enumerate(rows) if r['i']==int(ch)),None)
             if k is None: continue

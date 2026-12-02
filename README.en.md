@@ -10,12 +10,11 @@ When one account hits its quota you move to another, and **conversation history,
 One screen shows how much each account has left. Codex CLI accounts appear in the same menu.
 
 ```
-  Claude
-  ── available now ────────────────────────────────────
-  ▸ 2) team       ← recommended · 62% weekly left · resets in 2d
-    0) default    85% weekly left · resets in 5d
-  ── blocked · frees up when the session window resets ─
-    1) personal   ⏳ session exhausted — 2h12m to go
+ Claude — usable now (the tightest of its limits)
+  ▸ 1) team      ████░░░░░░  43%  Fable limits   resets Th 20:12  ← pick: resets first — unused quota is lost
+    0) default   ████████░░  85%  weekly limits  resets Mo 01:00
+    2) personal  ░░░░░░░░░░   0%  5h used up     back in 2h       (weekly 80%)
+  Enter = 1) team · d details (bar per limit) · t reset calendar · ↑↓ move · a add · e edit · x delete · q close
 ```
 
 Type `ccp` to get this screen; Enter alone opens the account with the most room right now.
@@ -68,12 +67,14 @@ It also includes conversations from other worktrees of the same repository (Orca
 Bringing over is a copy (Claude Code's `--fork-session`): the original is untouched, nothing tangles even if it is still open on the other account, and everything since the last compaction comes along.
 Turn the list off with `CCP_PICK_SESSION=0` in `~/.config/ccp/config.zsh`; `CCP_PICK_N=12` changes how many are shown.
 
-In the menu: `↑↓` (or `j` `k`) to move, a digit jumps to that number, `v` toggles graph and table, `q` leaves.
+Each line shows one number — the **tightest** of the weekly, 5-hour and Fable limits (what you can actually use now) — plus which limit binds and when it refills (`in Nh` within 24 hours, `weekday HH:MM` beyond). The pick favours remaining ÷ hours-to-reset, so an account that resets sooner can beat one with more left; the pick line then says why.
 
-The default view is a **comparison chart**: one line per account with weekly, session and Fable *remaining* drawn as equal-width bars so accounts line up, each followed by the % left and "in 3d14h · 11/9 Mon 15:00" (time until reset and when it frees). The `┃` inside a bar marks the time left in that window — a bar longer than `┃` means you are under pace. The 7-day timeline above puts every account's weekly reset on one axis. Narrow terminals shorten the bars and text, and very narrow ones fall back to the table.
+In the menu: `↑↓` (or `j` `k`) to move, a digit jumps to that number, `q` leaves. `d` opens details (a bar per limit), `t` the 7-day reset calendar; press the same key again to return. In details, `v` toggles graph and table.
+
+The details view (`d`) is a **comparison chart**: one line per account with weekly, session and Fable *remaining* drawn as equal-width bars so accounts line up, each followed by the % left and "in 3d14h · 11/9 Mon 15:00" (time until reset and when it frees). The `┃` inside a bar marks the time left in that window — a bar longer than `┃` means you are under pace. The 7-day reset calendar (`t`) puts every account's weekly reset on one axis. Narrow terminals shorten the bars and text, and very narrow ones fall back to the table.
 
 Running ccp on several Macs and dispatching work from one of them to the others: `docs/fleet.md` (Korean).
-You can also manage accounts right there: `a` adds one, `e` on the selected line renames it or changes its alias, `d` removes it. Answer a few prompts and you are back in the menu.
+You can also manage accounts right there: `a` adds one, `e` on the selected line renames it or changes its alias, `x` removes it (`d` is details). When not on a terminal (piped), type `d N` (or `x N`) on one line to remove, or just `d`/`t` to print that view and be asked again. Answer a few prompts and you are back in the menu.
 
 The status line at the bottom of Claude Code always shows the current account and remaining quota.
 
@@ -107,7 +108,7 @@ For an account that is already broken: `ccp-recover status`, then `ccp-recover l
 
 **I want to add, remove or rename accounts.**
 Three ways, same result.
-- In the menu: `ccp` → `a` to add, select a line and `e` to edit, `d` to remove.
+- In the menu: `ccp` → `a` to add, select a line and `e` to edit, `x` to remove.
 - Commands: `ccp-new name alias`, `ccp-edit name new-name new-alias`, `ccp-rm name`.
 - File: edit `~/.config/ccp/profiles.tsv`, then `ccp-sync`. Folders of removed lines go with `ccp-rm` or `rm -rf ~/.claude-profiles/<name>`.
 Removing an account deletes only its login; history and settings stay. Item 0, the default, cannot be removed or renamed.

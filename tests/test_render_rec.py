@@ -32,7 +32,8 @@ def test_리셋이_가까워도_Fable_10퍼센트_남은_계정은_추천하지_
         ('claude:gamma', row(3, 5 * 1440, 6, 250, 2)),          # 남음 97/94/98
     ])
     assert rec in (1, 2)
-    assert '추천' not in next(l for l in out.splitlines() if 'alpha' in l)
+    alpha = next(l for l in out.splitlines() if 'alpha' in l)
+    assert '← 추천' not in alpha and '15% 이하라 추천 안 함' in alpha     # 왜 빠졌는지가 그 줄에 보인다
 
 
 def test_쓸_수_있는_양이_큰_쪽을_먼저(tmp_path):

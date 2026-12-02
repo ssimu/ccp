@@ -138,6 +138,7 @@ def test_stale_table_fits_six_accounts_in_80_by_24(monkeypatch, tmp_path, indepe
     monkeypatch.setenv('HOME', str(tmp_path))
     monkeypatch.setenv('CCP_CONFIG_DIR', str(tmp_path))
     monkeypatch.setenv('CCP_LANG', 'ko')
+    monkeypatch.setenv('CCP_RENDER_VIEW', 'detail')     # 한도별 표('d' 화면). 기본 화면은 test_render_simple.py
     monkeypatch.setattr(shutil, 'get_terminal_size', lambda *a: os.terminal_size((80, 24)))
     for i in range(6):
         raw = row()

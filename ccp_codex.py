@@ -12,7 +12,9 @@ TSV 12칸 (ccp_render.py 와 공유):
   6 상태(ok/nologin/fail)  7 주간리셋시각  8 세션리셋시각
   9 주간창(분)  10 세션창(분)  11 메모
 """
+import base64
 import datetime
+import hashlib
 import json
 import os
 import subprocess
@@ -160,7 +162,27 @@ def who(codex_home):
     return f"{account.get('email') or '?'}  {label}".rstrip()
 
 
+def ident(codex_home):
+    """같은 계정 판정용 짧은 해시 — auth.json 의 워크스페이스(account_id)와 사용자(id_token 의 chatgpt_user_id).
+
+    같은 사람이 워크스페이스 여럿에 로그인하면 사용자는 같고 한도는 따로라 둘 다 본다.
+    네트워크를 쓰지 않는다. 원래 값은 내보내지 않는다. 근거가 하나라도 없으면 '' (API 키 로그인 포함).
+    """
+    try:
+        tokens = json.load(open(os.path.join(codex_home, "auth.json"))).get("tokens") or {}
+        payload = tokens["id_token"].split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    except Exception:
+        return ""
+    auth = claims.get("https://api.openai.com/auth") or {}
+    acct = tokens.get("account_id") or auth.get("chatgpt_account_id")
+    user = auth.get("chatgpt_user_id") or auth.get("user_id")
+    if not (isinstance(acct, str) and acct and isinstance(user, str) and user):
+        return ""
+    return "codex:" + hashlib.sha256(f"{acct}\n{user}".encode()).hexdigest()[:16]
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "probe"
     home = sys.argv[2]
-    print(who(home) if cmd == "who" else probe(home))
+    print(who(home) if cmd == "who" else ident(home) if cmd == "ident" else probe(home))

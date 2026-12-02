@@ -28,8 +28,8 @@ import sys
 import time
 import math
 import fcntl
-import tempfile
 import hashlib
+import tempfile
 
 FIELDS = 12
 MONTHS = {m: i for i, m in enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], 1)}
@@ -860,6 +860,22 @@ def read_cache(profile_dir):
     return row, age
 
 
+def ident(profile_dir):
+    """같은 계정 판정용 짧은 해시 — 로그인 사용자(accountUuid)와 조직(organizationUuid)이 둘 다 같아야 같은 한도다.
+
+    한 사람이 조직 여럿(개인·팀)에 로그인하면 accountUuid 는 같고 한도는 조직마다 따로라 둘 다 본다.
+    원래 값은 내보내지 않는다(메뉴 tmp 에도 해시만). 근거가 하나라도 없으면 '' — 렌더러는 합치지 않는다.
+    """
+    try:
+        o = json.load(open(auth_file(profile_dir))).get("oauthAccount") or {}
+    except Exception:
+        return ""
+    a, org = o.get("accountUuid"), o.get("organizationUuid")
+    if not (isinstance(a, str) and a and isinstance(org, str) and org):
+        return ""
+    return "claude:" + hashlib.sha256(f"{a}\n{org}".encode()).hexdigest()[:16]
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "probe"
     pdir = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -871,6 +887,8 @@ if __name__ == "__main__":
         # 셋째 인자 = 그 자리 조회를 기다릴 초(zsh 메뉴가 CCP_MENU_WAIT 를 넘긴다). 없거나 숫자가 아니면 기다리지 않는다.
         seconds = _number(sys.argv[3]) if len(sys.argv) > 3 else None
         print(menu(pdir, wait=max(0.0, min(seconds, 60.0)) if seconds is not None else 0))
+    elif cmd == "ident":
+        print(ident(pdir))
     elif cmd == "parse":                 # stdin 의 /usage 원문을 TSV 로 (디버깅용)
         print(parse(sys.stdin.read()))
     else:
