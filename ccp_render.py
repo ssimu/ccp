@@ -631,10 +631,11 @@ def alias_tag(r):
     if not r['aliases']: return ''
     return ' (='+','.join(str(a['i']) if numbered else a['name'] for a in r['aliases'])+')'
 # ── 기본 화면 표 (2026-12-02 사용자: '그래프로도 잘 보이게, Fable·5시간 사용량도 같이') ─────────────
-#  ▸ ★ 5) alpha        43%  ━━━━━┃────  62%   ━━━━━━━━┃─  93%   ━━━━┃─────  43%◀  목 17:00
-# ┃ = 리셋 창에서 흐른 시간(왼쪽→오른쪽, 오른쪽 끝 = 곧 리셋). 리셋이 지나 추정한 값에는 그리지 않는다.
+#  ▸ ★ 5) alpha        43%  ────┃━━━━━  62%   ─━━━━━━━┃━  93%   ──────┃━━━  43%◀  목 17:00
+# 막대 = 왼쪽 ─ 쓴 양 + 오른쪽 ━ 남은 양. ┃ = 리셋 창에서 흐른 시간(왼쪽→오른쪽, 오른쪽 끝 = 곧 리셋).
+# ┃ 가 ━ 위면 리셋 전에 다 못 써서 남고, ─ 위면 속도가 빠르다. 리셋이 지나 추정한 값에는 눈금을 그리지 않는다.
 # 큰 숫자 = 쓸 수 있는 양(한도 중 가장 적게 남은 것). 막대·숫자는 남은 양, 색은 남은 양 기준(30 이하 노랑 · 10 이하 빨강).
-# 막대는 가는 선(채움 ━ · 빈칸 ─) — 굵은 블록 █░ 은 줄끼리 붙어 큰 색 덩어리로 보였고 ░ 빈칸은 어두운 테마에서
+# 막대는 가는 선(왼쪽 ─ 쓴 양 · 오른쪽 ━ 남은 양) — 굵은 블록 █░ 은 줄끼리 붙어 큰 색 덩어리로 보였고 ░ 빈칸은 어두운 테마에서
 # 거의 안 보였다(2026-12-02 실제 화면). 빈칸은 흐린 회색(GREY)이지만 보이게 '2'(dim) 대신 밝은 검정(90).
 # 막는 한도는 숫자 굵게 + ◀, 소진은 빨강 '✕ 0%'.
 # 선택 줄은 반전 배경 대신 맨 앞 '▸' + 이름 굵게·밑줄 — 반전하면 막대 색이 사라져 회색 덩어리가 됐다. 추천은 ★. 리셋 칸은 막는 한도의 것 하나만 — 5시간 창이 1시간 안에
@@ -741,7 +742,9 @@ def lim_cell(r,k,P,dim):
     if bw:
         f=max(0,min(bw,int(round(rem/100*bw))))
         if rem>0 and f==0: f=1
-        cells=[('━',fc)]*f+[('─',GREY if not dim else '2')]*(bw-f)
+        # 왼쪽 ─ = 쓴 양, 오른쪽 ━ = 남은 양(2026-12-02 결정 (a)). 시간 눈금 ┃ 는 왼쪽→오른쪽(흐른 시간)이라
+        # 눈금이 ━ 위 = 리셋 전에 남는다(먼저 써도 됨), ─ 위 = 속도가 빠르다 — 상태줄 '주 ██░░░┃' 과 같은 방향.
+        cells=[('─',GREY if not dim else '2')]*(bw-f)+[('━',fc)]*f
         tk=tick_at(r,k,bw)
         if tk is not None: cells[tk]=(TICK,'2' if dim else TICKC)
         run='';rc=None
@@ -814,7 +817,8 @@ def legend_lines(vis,P):
     # 반쯤 잘린 범례는 읽히지 않는다. 하나도 안 들어가면 빈 줄. ★(추천)은 묶음 아래 '추천 …' 줄이 말한다.
     tail=[t('sv_lg_binds'),t('sv_lg_out')]
     if any(sess_unreported(r) and r['st'] in ('ok','stale') for r in vis): tail.append(t('sv_lg_unrep'))
-    cands=([[t('sv_lg_left'),t('sv_lg_tick')]+tail,[t('sv_lg_left'),t('sv_lg_tick_short')]+tail] if P['barw'] else [])+[tail]
+    cands=([[t('sv_lg_left'),t('sv_lg_tick'),t('sv_lg_pace')]+tail,[t('sv_lg_left'),t('sv_lg_tick_mid'),t('sv_lg_pace')]+tail,
+             [t('sv_lg_left'),t('sv_lg_tick_short')]+tail] if P['barw'] else [])+[tail]
     for parts in cands:
         txt='  '+' · '.join(parts)
         if dw(txt)<=COLS-1: return [C(txt,GREY)]

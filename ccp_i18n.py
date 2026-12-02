@@ -182,7 +182,10 @@ M = {
     "sv_lg_unrep":     ("? 미보고", "? not reported", "? 未報告", "? 未报告"),
     "sv_lg_tick":      ("┃ 리셋까지 흐른 시간(오른쪽 끝 = 곧 리셋)", "┃ time elapsed in the reset window (right end = resets soon)",
                         "┃ リセット枠の経過時間（右端 = まもなくリセット）", "┃ 重置窗口已过时间（右端 = 即将重置）"),
-    "sv_lg_tick_short": ("┃ 흐른 시간(끝 = 곧 리셋)", "┃ time elapsed (end = reset)", "┃ 経過時間（右端 = リセット）", "┃ 已过时间（右端 = 重置）"),
+    "sv_lg_tick_mid":  ("┃ 리셋까지 흐른 시간(끝 = 곧 리셋)", "┃ time elapsed (end = reset)", "┃ 経過時間（右端 = リセット）", "┃ 已过时间（右端 = 重置）"),
+    # 막대는 왼쪽 ─ = 쓴 양, 오른쪽 ━ = 남은 양(2026-12-02 결정 (a)). 눈금이 ━ 위면 리셋 전에 남는다, ─ 위면 속도가 빠르다.
+    "sv_lg_pace":      ("┃ 가 ━ 위 = 남아서 버려질 양 있음", "┃ on ━ = some will go unused", "┃ が ━ の上 = 使い切れず残る", "┃ 在 ━ 上 = 会有剩余浪费"),
+    "sv_lg_tick_short": ("┃ 흐른 시간(━ 위 = 남음)", "┃ elapsed (on ━ = left over)", "┃ 経過（━ 上 = 残る）", "┃ 已过（在 ━ 上 = 会剩）"),
     "sv_col_reset":    ("리셋(막는 한도)", "reset (limiting)", "リセット(制限中)", "重置(受限额度)"),
     "sv_col_reset_short": ("리셋", "reset", "リセット", "重置"),
     "lim_weekly_short": ("주", "w", "週", "周"),

@@ -326,7 +326,7 @@ def test_세션_미보고는_5시간_칸에_표식을_남기고_codex_도_같다
     assert '?' not in line_of(out, 'full')
     cx = line_of(out, 'cx')
     assert re.search(r'·+ +\?', cx) and '한도 없음' not in cx, cx
-    assert re.search(r'[━┃]+[─┃]+  70%', line_of(out, 'cxs')) and '?' not in line_of(out, 'cxs')
+    assert re.search(r'[─┃]+[━┃]+  70%', line_of(out, 'cxs')) and '?' not in line_of(out, 'cxs')
     assert out.count('? = 5시간 사용량 미보고') == 1
 
 
@@ -499,8 +499,8 @@ def test_색은_남은_양_기준_30_이하_노랑_10_이하_빨강(tmp_path):
                                 ('claude:sample-b', row(5, 300, 18, 200, 0))], ['q'], raw=True)
     a = next(l for l in shots[0].split('\n') if 'sample-a' in l)          # 선택은 추천 줄 sample-b
     assert '\x1b[1;31m  5%◀' in a and '\x1b[33m 25% ' in a and '\x1b[32m 90% ' in a, repr(a)
-    # 막대 채움도 같은 색(━), 빈칸은 보이는 회색(90)
-    assert '\x1b[33m━━\x1b[0m\x1b[90m────' in a and '\x1b[31m━\x1b[0m\x1b[90m─' in a, repr(a)
+    # 남은 양 ━ 도 같은 색(막대 오른쪽), 쓴 양 ─ 는 보이는 회색(90, 막대 왼쪽)
+    assert '\x1b[90m─\x1b[0m\x1b[33m━━\x1b[0m' in a and '\x1b[90m─────\x1b[0m\x1b[31m━\x1b[0m' in a, repr(a)
 
 
 def test_5시간_한도_없음과_미보고를_다르게_그린다(tmp_path):
@@ -533,7 +533,7 @@ def test_codex_는_fable_칸이_없고_리셋_칸은_같은_열(tmp_path):
     assert len(cells(claude)) == 3 and len(cells(codex)) == 2, (claude, codex)
     assert cells(codex) == cells(claude)[:2]
     assert re.search(r'·{10} +\?', codex) and '한도 없음' not in codex   # codex 5시간 빈칸 = 미보고(추정), 확정 아님
-    assert re.search(r'[━┃]+[─┃]+   8%◀', next(l for l in frame if ') cx-b' in l))   # 조회값이 있으면 막대
+    assert re.search(r'[─┃]+[━┃]+   8%◀', next(l for l in frame if ') cx-b' in l))   # 조회값이 있으면 막대
 
 
 @pytest.mark.parametrize('cols,barw', [(120, 10), (80, 6), (40, 0)])
@@ -572,7 +572,7 @@ def test_막대는_가는_선이고_숫자에_퍼센트가_붙는다(tmp_path):
     frame = last_frame(shots[0])
     a = next(l for l in frame if ') sample-a' in l)
     assert '█' not in shots[0] and '░' not in shots[0]                 # 굵은 블록은 줄끼리 붙어 판처럼 보였다
-    assert re.search(r'[━┃]{6}[─┃]{4}  62% ', a) and re.search(r'[━┃]{4}[─┃]{6}  43%◀', a), a   # 막대 + 숫자가 한 묶음
+    assert re.search(r'[─┃]{4}[━┃]{6}  62% ', a) and re.search(r'[─┃]{6}[━┃]{4}  43%◀', a), a   # 막대 + 숫자가 한 묶음
     d = next(l for l in frame if ') sample-d' in l)
     assert re.search(r'[─┃]{10} ✕ 0% ', d), d                              # 소진: 빈 막대 + '✕ 0%'
     head = next(l for l in frame if l.startswith(' Claude'))
@@ -598,9 +598,9 @@ def test_선택_줄은_반전_없이_화살표와_굵은_밑줄_이름(tmp_path)
 def test_맨_위_범례는_폭이_되면_한_줄_통째로(tmp_path, cols):
     shots, _ = drive(tmp_path, GRID, ['q'], cols=cols)
     frame = last_frame(shots[0])
-    # 맨 위(Claude 머리글 위) 한 줄. 120열은 전부, 80열은 눈금 설명을 줄여서, 40열(막대 없음)은 표식만
-    want = {120: '━ 남은 양 · ┃ 리셋까지 흐른 시간(오른쪽 끝 = 곧 리셋) · ◀ 막는 한도 · ✕ 소진 · ? 미보고',
-            80: '━ 남은 양 · ┃ 흐른 시간(끝 = 곧 리셋) · ◀ 막는 한도 · ✕ 소진 · ? 미보고',
+    # 맨 위(Claude 머리글 위) 한 줄. 120열은 눈금 읽는 법까지, 80열은 줄여서, 40열(막대 없음)은 표식만
+    want = {120: '━ 남은 양 · ┃ 리셋까지 흐른 시간(끝 = 곧 리셋) · ┃ 가 ━ 위 = 남아서 버려질 양 있음 · ◀ 막는 한도 · ✕ 소진 · ? 미보고',
+            80: '━ 남은 양 · ┃ 흐른 시간(━ 위 = 남음) · ◀ 막는 한도 · ✕ 소진 · ? 미보고',
             40: '◀ 막는 한도 · ✕ 소진 · ? 미보고'}[cols]
     assert frame[0].strip() == want and frame[1].startswith(' Claude'), frame[:2]
     if cols == 40:
@@ -613,7 +613,7 @@ def test_tty_가_아니면_색_없이_같은_모양(tmp_path):
     assert '\x1b[' not in out
     assert out.splitlines()[0].strip().startswith('━ 남은 양 · ┃')
     a = line_of(out, 'sample-a')
-    assert re.search(r'[━┃]+[─┃]+  62% ', a) and '43%◀' in a, a
+    assert re.search(r'[─┃]+[━┃]+  62% ', a) and '43%◀' in a, a
     # 미보고가 없으면 범례에서 '? 미보고' 도 빠진다
     _, out = render(tmp_path, [('claude:alpha', row(20, 1500, 10, 120, 30))])
     assert '━ 남은 양' in out and '? 미보고' not in out
@@ -658,7 +658,7 @@ def test_시간_눈금은_창에서_흐른_만큼_왼쪽에서_오른쪽으로(t
 def test_시간_눈금은_tty_에서_청록_한_칸이고_막대_색은_그대로(tmp_path):
     shots, _ = drive(tmp_path, [('claude:sample-a', row(50, 5040, 10, 150, 10))], ['q'], raw=True)
     a = next(l for l in shots[0].split('\n') if 'sample-a' in l)
-    assert '\x1b[32m━━━━━\x1b[0m\x1b[1;36m┃\x1b[0m\x1b[90m────' in a, repr(a)   # 남은 50% · 눈금은 6번째 칸
+    assert '\x1b[90m─────\x1b[0m\x1b[1;36m┃\x1b[0m\x1b[32m━━━━' in a, repr(a)   # 쓴 50% ─ · 남은 50% ━ · 눈금은 6번째 칸
 
 
 def test_리셋이_지나_추정한_값에는_눈금이_없다(tmp_path):
@@ -706,3 +706,24 @@ def test_자리가_모자라면_15퍼센트_경고보다_codex_덧말을_남긴�
                                            ('codex:cx-b', row(80, 1000, 92, 30, note='Pro · 리셋권 2'))], ['q'], cols=120)
     b = next(l for l in last_frame(shots[0]) if ') cx-b' in l)
     assert b.rstrip().endswith('Pro · 리셋권 2') and '…' not in b, b
+
+
+# ── 막대 방향 (a): 왼쪽 ─ 쓴 양 · 오른쪽 ━ 남은 양, 눈금 ┃ 는 흐른 시간 (2026-12-02 결정) ─────────────
+
+def tick_neighbors(bar):
+    k = bar.index('┃')
+    return {bar[j] for j in (k - 1, k + 1) if 0 <= j < len(bar)}
+
+
+@pytest.mark.parametrize('used,on', [(10, '━'), (80, '─'), (100, '─'), (0, '━')],
+                         ids=['많이_남음_눈금이_━_위', '빨리_씀_눈금이_─_위', '0%_남음', '100%_남음'])
+def test_막대는_쓴_양이_왼쪽_남은_양이_오른쪽이고_눈금으로_속도를_읽는다(tmp_path, used, on):
+    # 주간 창 한가운데(5040분 남음 → 눈금 6번째 칸). 남은 90% 는 눈금이 ━ 위 = 리셋 전에 남는다, 남은 20% 는 ─ 위 = 빠르다.
+    shots, _ = drive(tmp_path, [('claude:sample-a', row(used, 5040, 10, 150, 10)), ('claude:sample-b', row(5, 3000, 5, 100, 5))], ['q'])
+    a = next(l for l in last_frame(shots[0]) if ') sample-a' in l)
+    w = bar_of(a, 0)
+    assert w.index('┃') == 5 and tick_neighbors(w) == {on}, (w, a)
+    rem = 100 - used
+    f = 0 if rem == 0 else max(1, round(rem / 10))
+    plain = w.replace('┃', on)                                       # 눈금 밑 글자를 되돌리면
+    assert plain == '─' * (10 - f) + '━' * f, (plain, a)               # 왼쪽 ─(쓴 양) + 오른쪽 ━(남은 양)
