@@ -44,7 +44,11 @@ def test_기본값():
 
 
 def test_리셋_시간은_켜면_보인다():
-    out = plain(run("segments = weekly\nshow_reset = yes\n"))
+    # 리셋 시각은 지금 기준으로 다시 잡는다 — 모듈 NOW 는 수집 시점이라 전체 실행이 길면 '2일2시간'으로 넘어간다
+    now = time.time()
+    p = json.loads(PAYLOAD)
+    p["rate_limits"]["seven_day"]["resets_at"] = now + 2 * 86400 + 3 * 3600 + 30
+    out = plain(run("segments = weekly\nshow_reset = yes\n", payload=json.dumps(p)))
     assert out.endswith("38% ↻2일3시간")
 
 

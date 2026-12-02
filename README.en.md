@@ -11,9 +11,10 @@ One screen shows how much each account has left. Codex CLI accounts appear in th
 
 ```
  Claude — usable now (the tightest of its limits)
-  ▸ 1) team      ████░░░░░░  43%  Fable limits   resets Th 20:12  ← pick: resets first — unused quota is lost
+  ▸ 1) team      ████░░░░░░  43%  Fable limits   resets Th 20:12
     0) default   ████████░░  85%  weekly limits  resets Mo 01:00
     2) personal  ░░░░░░░░░░   0%  5h used up     back in 2h       (weekly 80%)
+  pick 1) team — resets first — unused quota is lost
   Enter = 1) team · d details (bar per limit) · t reset calendar · ↑↓ move · a add · e edit · x delete · q close
 ```
 

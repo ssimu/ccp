@@ -111,8 +111,10 @@ def test_리셋이_먼저인_계정을_추천하면_그_이유를_적는다(tmp_
         ('claude:soon', row(38, 1440 + 60, 20, 100, 57)),          # 43%(Fable), 리셋 하루 뒤
     ])
     assert rec == 1
-    assert '← 추천: 리셋이 가장 먼저라 안 쓰면 버려짐' in line_of(out, 'soon')
-    assert '추천' not in line_of(out, 'roomy')
+    # 이유는 묶음 아래 따로 한 줄, 표 줄에는 '▸' 만
+    assert '  추천 1) soon — 리셋이 가장 먼저라 안 쓰면 버려짐' in out.splitlines()
+    assert line_of(out, 'soon').lstrip().startswith('▸') and '추천' not in line_of(out, 'soon')
+    assert '추천' not in line_of(out, 'roomy') and not line_of(out, 'roomy').lstrip().startswith('▸')
 
 
 def test_리셋이_같으면_가장_많이_남음이_이유(tmp_path):
@@ -120,7 +122,7 @@ def test_리셋이_같으면_가장_많이_남음이_이유(tmp_path):
         ('claude:alpha', row(70, 3000, 10, 100, 70)),
         ('claude:beta', row(20, 3000, 10, 100, 20)),
     ])
-    assert rec == 1 and '가장 많이 남음' in line_of(out, 'beta')
+    assert rec == 1 and '  추천 1) beta — 가장 많이 남음' in out.splitlines()
 
 
 def test_쓸_수_있는_계정이_하나면_그렇게_적는다(tmp_path):
@@ -128,7 +130,7 @@ def test_쓸_수_있는_계정이_하나면_그렇게_적는다(tmp_path):
         ('codex:alpha', row(5, 4000)),
         ('codex:beta', row(100, 600)),
     ])
-    assert rec == 0 and '쓸 수 있는 곳이 여기뿐' in line_of(out, 'alpha')
+    assert rec == 0 and '  추천 0) alpha — 쓸 수 있는 곳이 여기뿐' in out.splitlines()
     beta = line_of(out, 'beta')
     assert beta.lstrip().startswith('✕') and '주간 소진' in beta and '10시간 뒤 풀림' in beta
 
@@ -144,22 +146,22 @@ def test_모델만_소진이면_다른_모델로_쓸_양을_적는다(tmp_path):
 def test_식별자가_같은_프로필은_한_줄로_합친다(tmp_path):
     accts = [('codex:기본', row(100, 600)), ('codex:bmc', row(100, 600)), ('codex:bmc2', row(5, 4000))]
     _, out = render(tmp_path, accts, ids={0: 'codex:aaaa', 1: 'codex:aaaa', 2: 'codex:bbbb'})
-    assert '같은 계정: 1) bmc' in line_of(out, '기본')
-    assert not any(re.search(r'\) bmc\s', l) for l in out.splitlines() if '같은 계정' not in l)
+    assert re.search(r'0\) 기본 \(=1\)\s', line_of(out, '기본'))          # 이름 칸 옆 '(=1)'
+    assert not any(re.search(r'\) bmc\s', l) for l in out.splitlines())
 
 
 def test_숫자가_같아도_식별자가_없으면_합치지_않는다(tmp_path):
     accts = [('codex:기본', row(100, 600)), ('codex:bmc', row(100, 600))]
     _, out = render(tmp_path, accts)
-    assert '같은 계정' not in out and line_of(out, '기본') and line_of(out, 'bmc')
+    assert '(=' not in out and line_of(out, '기본') and line_of(out, 'bmc')
     _, out = render(tmp_path, accts, ids={0: 'codex:aaaa', 1: 'codex:cccc'})
-    assert '같은 계정' not in out
+    assert '(=' not in out
 
 
 def test_도구가_다르면_식별자가_같아도_합치지_않는다(tmp_path):
     accts = [('claude:alpha', row(10, 3000, 10, 100, 10)), ('codex:alpha2', row(10, 3000))]
     _, out = render(tmp_path, accts, ids={0: 'x', 1: 'x'})
-    assert '같은 계정' not in out
+    assert '(=' not in out
 
 
 def test_claude_식별자는_사용자와_조직이_둘_다_같아야_같다(tmp_path):
@@ -226,10 +228,10 @@ def test_80열에서도_줄이_넘치지_않고_낡은_값_표시는_남는다(t
 
 # ── 키: d 자세히 · t 달력 · x 삭제 · 엔터 ───────────────────────────────────
 
-def drive(tmp_path, accounts, keys, cols=120, raw=False):
+def drive(tmp_path, accounts, keys, cols=120, raw=False, ids=None, lang='ko'):
     """가짜 터미널에서 메뉴를 띄우고 keys 를 하나씩 누른다. (화면 글, _meta) 를 돌려준다."""
-    specs = setup(tmp_path, accounts)
-    env = dict(os.environ, HOME=str(tmp_path), CCP_CONFIG_DIR=str(tmp_path), CCP_LANG='ko', COLUMNS=str(cols), LINES='40')
+    specs = setup(tmp_path, accounts, ids)
+    env = dict(os.environ, HOME=str(tmp_path), CCP_CONFIG_DIR=str(tmp_path), CCP_LANG=lang, COLUMNS=str(cols), LINES='40')
     env.pop('CCP_RENDER_VIEW', None)
     pid, fd = pty.fork()
     if pid == 0:
@@ -318,8 +320,9 @@ def test_세션_미보고는_숫자_옆에_표식을_남기고_codex_는_붙이�
         ('codex:cx', row(20, 3000)),                         # codex 는 5시간 한도가 없다(확정) — 표식 없음
     ])
     u = line_of(out, 'unrep')
-    assert re.search(r'80%\s+세션 미보고', u)
-    assert '세션 미보고' not in line_of(out, 'full') and '세션 미보고' not in line_of(out, 'cx')
+    assert re.search(r' 80%\?\s', u) and '미보고' not in u
+    assert '?' not in line_of(out, 'full') and '?' not in line_of(out, 'cx')
+    assert out.count('? = 5시간 사용량 미보고') == 1
 
 
 def width(line):
@@ -343,9 +346,10 @@ def test_좁은_폭에서도_키_안내에_x_삭제와_q_닫기가_보인다(tmp
     assert 'x 삭제' in tail and ('q 닫기' in tail or 'Esc/q 취소' in tail), tail
     assert all(width(l) < cols for l in frame), [l for l in frame if width(l) >= cols]
     if keys != ['d'] and cols == 80:
-        # 80열에서는 짧은 표식('미보고')으로 — 표식 때문에 리셋 시각이 잘리지 않는다
+        # 표식은 숫자 뒤 '?' 한 글자 — 표식 때문에 리셋 시각이 잘리지 않는다
         u = next(l for l in frame if ') unrep' in l)
-        assert '미보고' in u and u.rstrip().endswith('리셋'), u
+        assert '%?' in u and u.rstrip().endswith('리셋'), u
+        assert any('? = 5시간 사용량 미보고' in l for l in frame)
 
 
 def test_달력_키_안내는_돌아가는_법을_한_번만(tmp_path):
@@ -366,3 +370,66 @@ def test_좁은_폭에서도_달력_줄이_넘치지_않는다(tmp_path, cols):
     # j 로 다시 그릴 때 커서를 올리는 줄 수 = 달력 화면이 그린 줄 수(줄바꿈이 없어야 화면 줄 수와 같다)
     drawn = shots[1].count('\x1b[2K')
     assert re.findall(r'\x1b\[(\d+)A', shots[2]) == [str(drawn)]
+
+
+# ── 추천 이유 줄 · 미보고 '?' · 같은 계정 '(=N)' (2026-12-02 마지막 손질) ──────────────
+
+def no_session_row(w, wm, mp):
+    r = row(w, wm, None, None, mp)
+    ccp_usage.set_metadata(r, {'no_session': True, 'observed': time.time()})
+    return r
+
+
+FLEET = [('claude:alpha', row(20, 1500, 10, 120, 30)),            # 리셋이 가장 먼저 → 추천
+         ('claude:bravo', row(55, 7000, None, None, 60)),          # 세션 미보고(추정)
+         ('claude:charlie', no_session_row(30, 5000, 40)),         # 5시간 한도 없음(확정)
+         ('claude:a-rather-long-name', row(100, 2500, 0, None, 100)),
+         ('codex:main', row(40, 6000)), ('codex:work', row(40, 6000))]
+
+
+@pytest.mark.parametrize('lang', ['ko', 'en', 'ja', 'zh'])
+@pytest.mark.parametrize('cols', [120, 80, 40])
+def test_추천_이유_줄은_어느_폭에서도_잘리지_않는다(tmp_path, cols, lang):
+    import ccp_i18n
+    shots, _ = drive(tmp_path, FLEET, ['q'], cols=cols, ids={4: 'acct-x', 5: 'acct-x'}, lang=lang)
+    frame = last_frame(shots[0])
+    assert all(width(l) < cols for l in frame), [l for l in frame if width(l) >= cols]
+    assert not any('…' in l for l in frame if l.startswith('  ') and not l.startswith('   ')
+                   and ccp_i18n.t('sv_rec_line', lang, who='', why='').split()[0] in l)
+    head = ccp_i18n.t('sv_rec_line', lang, who='@@', why='##').split('@@')[0]
+    for who, why_key in (('0) alpha', 'why_soonest'), ('4) main', 'why_only')):
+        i = next(k for k, l in enumerate(frame) if l.startswith('  ' + head + who))
+        # 접힌 줄을 이어 붙이면 이유 문구가 통째로 나온다
+        joined = frame[i]
+        for l in frame[i + 1:]:
+            if not l.startswith('    ') or ') ' in l[:12]:
+                break
+            joined += ' ' + l.strip()
+        why = ccp_i18n.t(why_key, lang)
+        assert why.replace(' ', '') in joined.replace(' ', ''), (joined, why)
+    assert not any('←' in l for l in frame)                  # 표 줄 끝의 '← 추천: …' 는 없다
+
+
+def test_미보고_표식은_추정에만_붙고_한도_없음과_codex_에는_없다(tmp_path):
+    _, out = render(tmp_path, FLEET, ids={4: 'acct-x', 5: 'acct-x'})
+    assert re.search(r' 40%\?\s', line_of(out, 'bravo'))               # 세션 빈칸 = 추정
+    assert '?' not in line_of(out, 'charlie') and '미보고' not in line_of(out, 'charlie')   # 5시간 한도 없음 = 확정
+    assert '?' not in line_of(out, 'alpha') and '?' not in line_of(out, 'main')
+    assert '세션 미보고' not in out and out.count('? = 5시간 사용량 미보고') == 1
+    # 표식 칸이 따로 없다: 표식 없는 줄의 이유 글이 표식 있는 줄과 같은 칸에서 시작한다
+    col = lambda l: l.index('한도가 막음')
+    assert col(line_of(out, 'alpha')) == col(line_of(out, 'bravo')) == col(line_of(out, 'charlie'))
+    # 미보고 계정이 없으면 설명 줄도 없다
+    _, out = render(tmp_path, [('claude:alpha', row(20, 1500, 10, 120, 30)), ('claude:charlie', no_session_row(30, 5000, 40))])
+    assert '?' not in out
+
+
+@pytest.mark.parametrize('cols', [120, 80])
+def test_같은_계정_표식은_이름_옆이라_80열에서도_보인다(tmp_path, cols):
+    shots, _ = drive(tmp_path, FLEET, ['q'], cols=cols, ids={4: 'acct-x', 5: 'acct-x'})
+    frame = last_frame(shots[0])
+    m = next(l for l in frame if ') main' in l)
+    assert re.search(r'4\) main \(=5\)\s', m), m
+    assert not any(') work' in l for l in frame)
+    assert all(width(l) < cols for l in frame)
+

@@ -181,8 +181,10 @@ M = {
     "sv_weekly_left":  ("(주간 {n}%)", "(weekly {n}%)", "(週間 {n}%)", "(本周 {n}%)"),
     "sv_other_models": ("다른 모델로는 {n}%", "{n}% on other models", "他のモデルなら {n}%", "其他模型 {n}%"),
     "sv_current":      ("[지금 이 창]", "[this window]", "[このウィンドウ]", "[当前窗口]"),
-    "sv_same":         ("같은 계정: {who}", "same account: {who}", "同じアカウント: {who}", "同一账号: {who}"),
-    "sv_rec":          ("← 추천: {why}", "← pick: {why}", "← おすすめ: {why}", "← 推荐: {why}"),
+    # 추천 이유는 도구 묶음 아래 따로 한 줄(줄 끝에 두면 좁은 화면에서 잘렸다). 같은 계정은 이름 옆 '(=6)'.
+    "sv_rec_line":     ("추천 {who} — {why}", "pick {who} — {why}", "おすすめ {who} — {why}", "推荐 {who} — {why}"),
+    # 숫자 뒤 '?' = 5시간(세션) 사용량을 API 가 안 줘 모른 채 낸 추정. '5시간 한도 없음'(확정) 계정에는 붙지 않는다.
+    "sv_unrep_legend": ("? = 5시간 사용량 미보고", "? = 5h usage not reported", "? = 5時間の使用量 未報告", "? = 5小时用量未报告"),
     "why_only":        ("쓸 수 있는 곳이 여기뿐", "the only usable one", "使えるのはここだけ", "唯一可用"),
     "why_soonest":     ("리셋이 가장 먼저라 안 쓰면 버려짐", "resets first — unused quota is lost", "最初にリセット — 使わないと消える", "最先重置 — 不用就浪费"),
     "why_most":        ("가장 많이 남음", "most left", "残りが最も多い", "剩余最多"),

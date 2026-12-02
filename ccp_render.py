@@ -592,8 +592,9 @@ def free_minutes(r):
     # 못 쓰는 계정이 다시 쓸 수 있게 되는 데 남은 분(추천 없음 안내에도 쓴다)
     return freed_at(r,used_up(r) or [r['bk'] or 'w'])[0]
 def sess_unreported(r):
-    # claude 는 5시간 한도가 늘 있다 — 빈칸은 'API 가 안 줌'(모름)이지 '없음' 이 아니다. codex 는 주간만 있다(확정).
-    return r['tool']=='claude' and r['st'] in ('ok','stale') and r['s'] is None
+    # 5시간 사용량을 모른 채 낸 숫자 = sg(빈칸·추정). '5시간 한도 없음'(ns, API 가 세션 항목을 안 주는 계정으로 확정)과
+    # codex(주간만 있음)는 확정이라 표식을 붙이지 않는다 — 9df3e1b 의 추정/확정 구분을 기본 화면에서도 지킨다.
+    return bool(r.get('sg'))
 
 def simple_parts(r):
     """(막대에 그릴 남은 %, 이유, 리셋, 덧말 [(글, 색)]).  막대가 None 이면 ✕ 줄(못 씀)."""
@@ -623,9 +624,8 @@ def simple_parts(r):
 
 def simple_tail(r):
     out=[]
-    if r['is_rec']: out.append((t('sv_rec',why=rec_why(r)),'1;32'))
-    elif r['grp']==0 and 0<r['slack']<=LOW: out.append((t('sv_low',low=LOW),'33'))
-    if r['aliases']: out.append((t('sv_same',who=', '.join(num_name(a) for a in r['aliases'])),'2'))
+    # 추천 이유는 줄 끝이 아니라 도구 묶음 아래 한 줄(rec_lines) — 줄 끝에 두면 좁은 화면에서 잘려 사라졌다(2026-12-02)
+    if not r['is_rec'] and r['grp']==0 and 0<r['slack']<=LOW: out.append((t('sv_low',low=LOW),'33'))
     if cur and r['tool']==cur_tool and (r['name']==cur or any(a['name']==cur for a in r['aliases'])): out.append((t('sv_current'),'1'))
     if r['tool']!='claude' and r['extra']: out.append((r['extra'],'2'))      # codex: 워크스페이스 · 요금제
     return out
@@ -633,23 +633,28 @@ def stale_note(r):
     # claude 의 메모 = 낡은 값/추정과 관측 시각. 숫자를 믿어도 되는지가 걸린 말이라 잘리면 따로 한 줄로 낸다.
     return r['extra'] if r['tool']=='claude' and r['extra'] and r['extra']!='keychain-locked' else ""
 
-def simple_row(r,hl,whyw,rsw,markw=0):
+def alias_tag(r):
+    # 같은 계정으로 합쳐진 프로필 번호 — 이름 칸 바로 옆 '(=6)'. 줄 끝 메모는 좁은 화면에서 잘려 사라졌다(2026-12-02).
+    if not r['aliases']: return ''
+    return ' (='+','.join(str(a['i']) if numbered else a['name'] for a in r['aliases'])+')'
+def simple_row(r,hl,whyw,rsw,aliasw=0,markw=0):
     base,dim,is_rec=row_style(r)
     pct,why,rs,more=simple_parts(r)
     numc=(f'{r["i"]})'.rjust(NUMW-1)+' ') if numbered else ''
     tail=simple_tail(r)
+    namec=pad(r['name']+alias_tag(r),NAMEW+aliasw)
     if pct is None:
         # 못 쓰는 계정은 막대 없이 한 줄: ✕ 번호) 이름 · 이유 · 언제 풀리는지
-        segs=[('  ✕ '+numc+pad(r['name'],NAMEW),base),(why+(' · '+rs if rs else ''),base)]
+        segs=[('  ✕ '+numc+namec,base),(why+(' · '+rs if rs else ''),base)]
     else:
         b=(pbar(pct,SBARW) if hl else cbar(pct,SBARW,None,dim))
-        segs=[('  '+('▸ ' if is_rec else '  ')+numc+pad(r['name'],NAMEW),base),(b,''),
-              (' '+rpad(f'{pct}%',4)+'  ',base if dim else remcol(pct)),
-              # 세션 미보고: 숫자가 5시간 한도를 모른 채 나온 추정이라는 표식 — 숫자 바로 옆, 줄 끝 덧말처럼 잘리지 않게
-              (pad(MARK if sess_unreported(r) else '',markw)+('  ' if markw else ''),base or '33'),
+        # 세션 미보고: 숫자 바로 뒤 '?' — 5시간 사용량을 모른 채 낸 추정. 칸을 따로 두지 않는다(맨 아래 한 줄이 뜻을 적는다).
+        mark='?' if sess_unreported(r) else ''
+        segs=[('  '+('▸ ' if is_rec else '  ')+numc+namec,base),(b,''),
+              (' '+rpad(f'{pct}%',4),base if dim else remcol(pct)),(pad(mark,markw)+'  ',base or '33'),
               (pad(why,whyw)+'  ','1;31' if (pct==0 and not dim) else base),(pad(rs,rsw),base)]
         for txt,c in more: segs.append(('  '+txt,base or c))
-    if stale_note(r): tail=tail[:1]+[(stale_note(r),'2')]+tail[1:]          # 추천 이유 바로 뒤
+    if stale_note(r): tail=tail[:1]+[(stale_note(r),'2')]+tail[1:]          # '15% 이하' 바로 뒤
     for txt,c in tail: segs.append(('  '+txt,base if (dim and c!='1;32') else c))
     full=sum(vw(x) for x,_ in segs)
     return finish(segs,hl),(full>COLS-1 and bool(stale_note(r)))
@@ -661,26 +666,48 @@ def build_simple(hl_idx):
     parts=[simple_parts(r) for r in vis]
     whyw=min(18,max([dw(p[1]) for p in parts if p[0] is not None]+[0]))
     rsw=min(16,max([dw(p[2]) for p in parts if p[0] is not None]+[0]))
-    # 세션 미보고 표식 칸: 줄이 넘쳐 리셋 시각이 잘리면 짧은 표식('미보고')으로
-    global MARK
-    MARK=''
-    if any(sess_unreported(r) and p[0] is not None for r,p in zip(vis,parts)):
-        fixed=2+2+(NUMW if numbered else 0)+NAMEW+SBARW+7+whyw+2+rsw
-        MARK=next((m for m in (t('sess_unreported_short'),t('sess_unreported_tiny')) if fixed+dw(m)+2<=COLS-1),t('sess_unreported_tiny'))
-    markw=dw(MARK)
+    # '?' 칸(세션 미보고)은 한 줄이라도 있을 때만 한 칸. 같은 계정 표식 '(=6)' 은 이름 칸을 그만큼 넓힌다.
+    unrep=any(sess_unreported(r) and p[0] is not None for r,p in zip(vis,parts))
+    markw=1 if unrep else 0
+    aliasw=max([dw(r['name']+alias_tag(r))-NAMEW for r in vis if r['aliases']]+[0])
     lines=['']; notes=[]; curtool=None
     for r in vis:
         if r['tool']!=curtool:
+            if curtool is not None: lines+=rec_lines(curtool)
             first=curtool is None; curtool=r['tool']
             name=TOOLNAME.get(curtool,curtool)
             lines.append(C(cut(' '+(t('sv_head',tool=name) if first else name),COLS-1),'1;36'))
-        ln,cutoff=simple_row(r,r is hr,whyw,rsw,markw)
+        ln,cutoff=simple_row(r,r is hr,whyw,rsw,aliasw,markw)
         lines.append(ln)
         if cutoff: notes.append(C(cut('    '+cut(r['name'],NAMEW)+' · '+stale_note(r),COLS-1),'2'))
+    if curtool is not None: lines+=rec_lines(curtool)
+    if unrep: notes.append(C(cut('  '+t('sv_unrep_legend'),COLS-1),'2'))
     return lines+notes+no_rec_lines()
 
+def wrap(text,width,indent,lead=''):
+    # 표시 폭 기준 줄 접기. 공백에서 끊고, 공백 없는 긴 덩어리(한·중·일 글)는 글자 단위로 끊는다. 첫 줄은 lead, 둘째 줄부터 indent.
+    width-=dw(lead); indent=' '*max(0,dw(indent)-dw(lead))
+    out=[]; line=''
+    for word in text.split(' '):
+        cand=word if not line else line+' '+word
+        lim=width-(dw(indent) if out else 0)
+        if dw(cand)<=lim: line=cand; continue
+        if line: out.append(line); line=''; lim=width-dw(indent)
+        while dw(word)>lim:
+            k=0
+            while k<len(word) and dw(word[:k+1])<=lim: k+=1
+            out.append(word[:k]); word=word[k:]; lim=width-dw(indent)
+        line=word
+    if line: out.append(line)
+    return [lead+(indent if i else '')+l for i,l in enumerate(out)]
+def rec_lines(tool):
+    # 도구 묶음 아래 한 줄: '  추천 5) alpha — 리셋이 가장 먼저라 안 쓰면 버려짐'. 표 줄에는 '▸' 만 남긴다.
+    # 이 개편의 핵심이 이유라서 잘리지 않게 — 폭이 모자라면 접는다.
+    r=RECS.get(tool)
+    if r is None: return []
+    return [C(l,'1;32') for l in wrap(t('sv_rec_line',who=num_name(r),why=rec_why(r)),COLS-1,'    ',lead='  ')]
 
-MARK=''
+
 FORCED=False
 def build_detail(hl_idx):
     # 'd' 화면: 한도별 막대(그래프) 또는 표('v' 로 바꾼다). 리셋 달력은 't' 로 따로.

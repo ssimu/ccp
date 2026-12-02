@@ -31,7 +31,8 @@ def render(tmp_path, accounts, view='graph', lang='ko'):
     for i, (_, raw) in enumerate(accounts):
         (tmp_path / str(i)).write_text('\t'.join(raw))
     (tmp_path / 'view').write_text(view)
-    env = dict(os.environ, HOME=str(tmp_path), CCP_CONFIG_DIR=str(tmp_path), CCP_LANG=lang)
+    # 한도별 칸(주간·5시간·모델)은 'd'(자세히) 화면에 있다 — 기본 화면은 계정마다 숫자 하나(test_render_simple.py)
+    env = dict(os.environ, HOME=str(tmp_path), CCP_CONFIG_DIR=str(tmp_path), CCP_LANG=lang, CCP_RENDER_VIEW='detail')
     out = subprocess.run([sys.executable, str(ROOT / 'ccp_render.py'), str(tmp_path), '-', '', *[s for s, _ in accounts]],
                          env=env, text=True, capture_output=True, check=True).stdout
     return out, (tmp_path / '_meta').read_text()
@@ -93,7 +94,7 @@ def render_tty(tmp_path, accounts, view, lang, cols, rows=60):
     for i, (_, raw) in enumerate(accounts):
         (tmp_path / str(i)).write_text('\t'.join(raw))
     (tmp_path / 'view').write_text(view)
-    env = dict(os.environ, HOME=str(tmp_path), CCP_CONFIG_DIR=str(tmp_path), CCP_LANG=lang, TERM='xterm-256color')
+    env = dict(os.environ, HOME=str(tmp_path), CCP_CONFIG_DIR=str(tmp_path), CCP_LANG=lang, TERM='xterm-256color', CCP_RENDER_VIEW='detail')
     env.pop('COLUMNS', None); env.pop('LINES', None)      # 있으면 터미널 크기보다 먼저 읽힌다
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
