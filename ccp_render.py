@@ -669,7 +669,8 @@ def build_simple(hl_idx):
     # '?' 칸(세션 미보고)은 한 줄이라도 있을 때만 한 칸. 같은 계정 표식 '(=6)' 은 이름 칸을 그만큼 넓힌다.
     unrep=any(sess_unreported(r) and p[0] is not None for r,p in zip(vis,parts))
     markw=1 if unrep else 0
-    aliasw=max([dw(r['name']+alias_tag(r))-NAMEW for r in vis if r['aliases']]+[0])
+    # 이름 칸 = 가장 긴 '이름 (=N)' + 한 칸. 이름 칸이 꽉 차면 막대와 붙었다('amc… (=4)█████' — 2026-12-02).
+    aliasw=max([dw(r['name']+alias_tag(r))+1-NAMEW for r in vis]+[0])
     lines=['']; notes=[]; curtool=None
     for r in vis:
         if r['tool']!=curtool:

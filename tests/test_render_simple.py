@@ -433,3 +433,24 @@ def test_같은_계정_표식은_이름_옆이라_80열에서도_보인다(tmp_p
     assert not any(') work' in l for l in frame)
     assert all(width(l) < cols for l in frame)
 
+
+
+MIXED = [('claude:sample-personal', row(6, 1500, 10, 120, 30)),     # 12자 이름 + ' (=4)' — 이름 칸을 꽉 채우던 경우
+         ('claude:bravo', row(55, 7000, None, None, 60)),            # 세션 미보고 '?'
+         ('claude:charlie', row(30, 5000, 20, 200, 40)),
+         ('claude:a-rather-long-name', row(70, 2500, 10, 100, 50)),  # 표식 없이도 NAMEW 보다 긴 이름
+         ('claude:sample-again', row(6, 1500, 10, 120, 30))]          # 0) 과 같은 계정 → 0) 줄에 '(=4)'
+
+
+@pytest.mark.parametrize('cols', [120, 80])
+def test_같은_계정_표식이_섞여도_막대는_한_칸_띄우고_같은_열에서_시작한다(tmp_path, cols):
+    shots, _ = drive(tmp_path, MIXED, ['q'], cols=cols, ids={0: 'acct-y', 4: 'acct-y'})
+    frame = last_frame(shots[0])
+    bars = [l for l in frame if re.search(r'\d\) \S', l) and re.search('[█░]', l)]
+    assert any('(=4)' in l for l in bars) and any('(=' not in l for l in bars), bars
+    assert len(bars) == 4, bars                                   # 4) 는 0) 줄로 합쳐진다
+    starts = {width(l[:re.search('[█░]', l).start()]) for l in bars}
+    assert len(starts) == 1, bars                                 # 막대 시작 열이 모두 같다
+    for l in bars:
+        assert l[re.search('[█░]', l).start() - 1] == ' ', l      # 이름(과 표식) 뒤 최소 한 칸
+    assert all(width(l) < cols for l in frame)
