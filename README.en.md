@@ -10,10 +10,10 @@ When one account hits its quota you move to another, and **conversation history,
 One screen shows how much each account has left. Codex CLI accounts appear in the same menu.
 
 ```
- Claude — usable now (the tightest of its limits)
-  ▸ 1) team      ████░░░░░░  43%  Fable limits   resets Th 20:12
-    0) default   ████████░░  85%  weekly limits  resets Mo 01:00
-    2) personal  ░░░░░░░░░░   0%  5h used up     back in 2h       (weekly 80%)
+ Claude               usable  weekly          5h                   Fable           reset (limiting)
+  ▸  1) team             43%  ██████░░░  62   ████████░  93  ↻45m  ████░░░░░  43◀  Th 21:22
+     0) default          85%  ████████░  85◀  ████████░  90        █████████  95   Su 16:22
+     2) personal          0%  ███████░░  80   ░░░░░░░░░   0✕       ██████░░░  70   in 2h
   pick 1) team — resets first — unused quota is lost
   Enter = 1) team · d details (bar per limit) · t reset calendar · ↑↓ move · a add · e edit · x delete · q close
 ```
@@ -68,7 +68,7 @@ It also includes conversations from other worktrees of the same repository (Orca
 Bringing over is a copy (Claude Code's `--fork-session`): the original is untouched, nothing tangles even if it is still open on the other account, and everything since the last compaction comes along.
 Turn the list off with `CCP_PICK_SESSION=0` in `~/.config/ccp/config.zsh`; `CCP_PICK_N=12` changes how many are shown.
 
-Each line shows one number — the **tightest** of the weekly, 5-hour and Fable limits (what you can actually use now) — plus which limit binds and when it refills (`in Nh` within 24 hours, `weekday HH:MM` beyond). The pick favours remaining ÷ hours-to-reset, so an account that resets sooner can beat one with more left; the pick line then says why.
+The big number is the **tightest** of the weekly, 5-hour and Fable limits (what you can actually use now); next to it a small bar per limit shows what each has left. The binding limit is bold with `◀`, a used-up one gets `✕`, the rest are dimmed. The last column is when the binding limit refills (`in Nh` within 24 hours, `weekday HH:MM` beyond), and a 5-hour window that frees within the hour gets `↻45m` after its number. Narrow terminals get 5-cell bars, very narrow ones numbers only. The pick favours remaining ÷ hours-to-reset, so an account that resets sooner can beat one with more left; the pick line then says why.
 
 In the menu: `↑↓` (or `j` `k`) to move, a digit jumps to that number, `q` leaves. `d` opens details (a bar per limit), `t` the 7-day reset calendar; press the same key again to return. In details, `v` toggles graph and table.
 

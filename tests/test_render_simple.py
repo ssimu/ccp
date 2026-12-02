@@ -58,18 +58,19 @@ def line_of(out, name):
 
 # ── 숫자 하나 = 세 한도 중 가장 적게 남은 것 ────────────────────────────────
 
-def test_줄마다_숫자는_세_한도의_최소이고_무엇이_막는지_적는다(tmp_path):
+def test_큰_숫자는_세_한도의_최소이고_막는_한도에만_화살표(tmp_path):
     _, out = render(tmp_path, [
         ('claude:alpha', row(38, 5000, 20, 100, 57)),     # 남음 62 / 80 / 43 → 43, Fable
         ('claude:beta', row(4, 7000, 10, 200, 6)),        # 남음 96 / 90 / 94 → 90, 5시간
         ('claude:gamma', row(30, 6000, 5, 200, 10)),      # 남음 70 / 95 / 90 → 70, 주간
     ])
     a, b, g = line_of(out, 'alpha'), line_of(out, 'beta'), line_of(out, 'gamma')
-    assert ' 43%' in a and 'Fable 한도가 막음' in a and '62%' not in a
-    assert ' 90%' in b and '5시간 한도가 막음' in b and '(주간 96%)' in b   # 5시간이 막으면 그 뒤 주간이 얼마인지
-    assert ' 70%' in g and '주간 한도가 막음' in g
-    # 줄마다 퍼센트 숫자는 하나(5시간이 막을 때 덧붙는 주간 % 를 빼면)
-    assert len(re.findall(r'\d+%', a)) == 1 and len(re.findall(r'\d+%', g)) == 1
+    # 큰 숫자 하나(%) + 한도 셋의 남은 양(주간 · 5시간 · Fable). 막는 한도 숫자 뒤에만 ◀
+    assert re.search(r' 43%.* 62 .* 80 .* 43◀', a), a
+    assert re.search(r' 90%.* 96 .* 90◀.* 94 ', b), b
+    assert re.search(r' 70%.* 70◀.* 95 .* 90 ', g), g
+    for l in (a, b, g):
+        assert l.count('◀') == 1 and len(re.findall(r'\d+%', l)) == 1 and '✕' not in l
 
 
 def test_리셋은_24시간_안이면_N시간_뒤_넘으면_요일_시각(tmp_path):
@@ -78,12 +79,12 @@ def test_리셋은_24시간_안이면_N시간_뒤_넘으면_요일_시각(tmp_pa
         ('claude:far', row(50, 3 * 1440, 10, 100, 10)),         # 주간이 막음, 3일 뒤
         ('claude:sess', row(5, 3 * 1440, 60, 90, 5)),           # 5시간이 막음, 2시간 뒤 '풀림'
     ])
-    assert '4시간 뒤 리셋' in line_of(out, 'near')
+    assert line_of(out, 'near').rstrip().endswith('4시간 뒤')
     far = dt.datetime.now() + dt.timedelta(minutes=3 * 1440)
     wd = '월화수목금토일'[far.weekday()]
-    assert re.search(rf'{wd} \d\d:\d\d 리셋', line_of(out, 'far'))
-    assert '2시간 뒤 풀림' in line_of(out, 'sess')
-    assert '·' not in line_of(out, 'far').split('막음')[1].split('리셋')[0]   # '3일12시간 뒤 · 12/7(월)' 같은 긴 표기는 없다
+    assert re.search(rf'{wd} \d\d:\d\d$', line_of(out, 'far').rstrip())
+    assert line_of(out, 'sess').rstrip().endswith('2시간 뒤')               # 막는 한도(5시간)의 것
+    assert '·' not in line_of(out, 'far')                                  # '3일12시간 뒤 · 12/7(월)' 같은 긴 표기는 없다
 
 
 def test_기본_화면에는_달력과_범례가_없고_리셋_시각이_한_번만_나온다(tmp_path):
@@ -97,7 +98,7 @@ def test_기본_화면에는_달력과_범례가_없고_리셋_시각이_한_번
         assert len(re.findall(r'\d\d:\d\d|\d+시간 뒤|\d+분 뒤', line_of(out, name))) == 1
     # 't' 는 달력 + 기본 목록, 'd' 는 한도별 막대
     _, cal = render(tmp_path, [('claude:alpha', row(38, 3000, 20, 100, 57)), ('claude:beta', row(4, 7000, 10, 200, 6))], view='cal')
-    assert '주간 리셋 시점' in cal and '한도 중 가장 적게 남은 것' in cal
+    assert '주간 리셋 시점' in cal and '쓸 수 있음' in cal
     _, det = render(tmp_path, [('claude:alpha', row(38, 3000, 20, 100, 57)), ('claude:beta', row(4, 7000, 10, 200, 6))], view='detail')
     assert '┃' in det and '주간 리셋 시점' not in det
 
@@ -132,13 +133,13 @@ def test_쓸_수_있는_계정이_하나면_그렇게_적는다(tmp_path):
     ])
     assert rec == 0 and '  추천 0) alpha — 쓸 수 있는 곳이 여기뿐' in out.splitlines()
     beta = line_of(out, 'beta')
-    assert beta.lstrip().startswith('✕') and '주간 소진' in beta and '10시간 뒤 풀림' in beta
+    assert re.search(r' 0%.* 0✕', beta) and beta.rstrip().endswith('10시간 뒤'), beta
 
 
 def test_모델만_소진이면_다른_모델로_쓸_양을_적는다(tmp_path):
     _, out = render(tmp_path, [('claude:alpha', row(63, 900, 0, None, 100)), ('claude:beta', row(10, 3000, 10, 100, 10))])
     a = line_of(out, 'alpha')
-    assert ' 0%' in a and 'Fable 소진' in a and '다른 모델로는 37%' in a and '15시간 뒤 풀림' in a
+    assert re.search(r' 0%.* 37 .*  0✕', a) and '15시간 뒤 · 다른 모델로는 37%' in a, a
 
 
 # ── 같은 계정 ─────────────────────────────────────────────────────────────
@@ -271,7 +272,7 @@ ACCTS = [('claude:기본', row(10, 3000, 10, 100, 10)), ('claude:alpha', row(5, 
 def test_d_는_자세히_t_는_달력_다시_누르면_기본_화면(tmp_path):
     shots, meta = drive(tmp_path, ACCTS, ['d', 'd', 't', 'q'])
     assert '┃' in shots[1] and '주간 남음' in shots[1]                 # d: 한도별 막대
-    assert '한도 중 가장 적게 남은 것' in shots[2] and '┃' not in shots[2]  # d 다시: 기본 화면
+    assert '쓸 수 있음' in shots[2] and '┃' not in shots[2]             # d 다시: 기본 화면
     assert '주간 리셋 시점' in shots[3]                                 # t: 달력
     assert 'sel\t-1' in meta and 'act' not in meta                      # 아무것도 지우지 않았다
 
@@ -300,7 +301,7 @@ def test_주간과_5시간이_함께_바닥나면_늦게_풀리는_쪽을_적는
         ('claude:ok', row(10, 3000, 10, 100, 10)),
     ])
     b = line_of(out, 'both')
-    assert '4시간 뒤 풀림' in b and '1시간 뒤' not in b and '주간·5시간 소진' in b
+    assert b.rstrip().endswith('4시간 뒤') and '1시간 뒤' not in b and b.count('✕') == 2, b
 
 
 def test_5시간과_모델이_함께_바닥나면_늦게_풀리는_쪽을_적는다(tmp_path):
@@ -309,7 +310,7 @@ def test_5시간과_모델이_함께_바닥나면_늦게_풀리는_쪽을_적는
         ('claude:ok', row(10, 3000, 10, 100, 10)),
     ])
     b = line_of(out, 'both')
-    assert '10시간 뒤 풀림' in b and '1시간 뒤' not in b and '5시간·Fable 소진' in b
+    assert '10시간 뒤' in b and '1시간 뒤' not in b and b.count('✕') == 2, b
     assert '다른 모델로는' not in b                          # 5시간이 바닥이라 다른 모델로도 못 쓴다
 
 
@@ -320,7 +321,7 @@ def test_세션_미보고는_숫자_옆에_표식을_남기고_codex_는_붙이�
         ('codex:cx', row(20, 3000)),                         # codex 는 5시간 한도가 없다(확정) — 표식 없음
     ])
     u = line_of(out, 'unrep')
-    assert re.search(r' 80%\?\s', u) and '미보고' not in u
+    assert re.search(r' 80% .*·+ +\?', u) and '미보고' not in u          # 5시간 칸: 점선 + '?'
     assert '?' not in line_of(out, 'full') and '?' not in line_of(out, 'cx')
     assert out.count('? = 5시간 사용량 미보고') == 1
 
@@ -348,7 +349,7 @@ def test_좁은_폭에서도_키_안내에_x_삭제와_q_닫기가_보인다(tmp
     if keys != ['d'] and cols == 80:
         # 표식은 숫자 뒤 '?' 한 글자 — 표식 때문에 리셋 시각이 잘리지 않는다
         u = next(l for l in frame if ') unrep' in l)
-        assert '%?' in u and u.rstrip().endswith('리셋'), u
+        assert re.search(r'·+ +\?', u) and re.search(r'\d\d:\d\d$', u.rstrip()), u
         assert any('? = 5시간 사용량 미보고' in l for l in frame)
 
 
@@ -412,12 +413,12 @@ def test_추천_이유_줄은_어느_폭에서도_잘리지_않는다(tmp_path, 
 
 def test_미보고_표식은_추정에만_붙고_한도_없음과_codex_에는_없다(tmp_path):
     _, out = render(tmp_path, FLEET, ids={4: 'acct-x', 5: 'acct-x'})
-    assert re.search(r' 40%\?\s', line_of(out, 'bravo'))               # 세션 빈칸 = 추정
-    assert '?' not in line_of(out, 'charlie') and '미보고' not in line_of(out, 'charlie')   # 5시간 한도 없음 = 확정
+    assert re.search(r' 40% .*·+ +\?', line_of(out, 'bravo'))          # 세션 빈칸 = 추정: 점선 + '?'
+    assert '?' not in line_of(out, 'charlie') and '─ 한도 없음' in line_of(out, 'charlie')   # 5시간 한도 없음 = 확정
     assert '?' not in line_of(out, 'alpha') and '?' not in line_of(out, 'main')
     assert '세션 미보고' not in out and out.count('? = 5시간 사용량 미보고') == 1
-    # 표식 칸이 따로 없다: 표식 없는 줄의 이유 글이 표식 있는 줄과 같은 칸에서 시작한다
-    col = lambda l: l.index('한도가 막음')
+    # 점선·'한도 없음'·막대가 같은 칸에 서서 리셋 칸이 같은 열에서 시작한다
+    col = lambda l: width(l[:re.search(r'(\d\d:\d\d|\d+시간 뒤)\s*$', l).start()])
     assert col(line_of(out, 'alpha')) == col(line_of(out, 'bravo')) == col(line_of(out, 'charlie'))
     # 미보고 계정이 없으면 설명 줄도 없다
     _, out = render(tmp_path, [('claude:alpha', row(20, 1500, 10, 120, 30)), ('claude:charlie', no_session_row(30, 5000, 40))])
@@ -454,3 +455,98 @@ def test_같은_계정_표식이_섞여도_막대는_한_칸_띄우고_같은_�
     for l in bars:
         assert l[re.search('[█░]', l).start() - 1] == ' ', l      # 이름(과 표식) 뒤 최소 한 칸
     assert all(width(l) < cols for l in frame)
+
+
+# ── 기본 화면 표: 큰 숫자 + 한도 셋 막대 (2026-12-02 사용자: Fable·5시간도 같이 보이게) ─────────
+
+GRID = [('claude:sample-a', row(38, 4000, 7, 45, 57)),         # Fable 이 막음 · 5시간 45분 뒤 풀림(↻)
+        ('claude:sample-b', row(5, 300, 18, 200, 0)),           # 5시간이 막음
+        ('claude:sample-c', no_session_row(5, 5000, 6)),        # 5시간 한도 없음(확정)
+        ('claude:sample-d', row(63, 540, None, None, 100)),     # Fable 소진 · 5시간 미보고(추정)
+        ('codex:cx-a', row(5, 6000)), ('codex:cx-b', row(80, 1000, 92, 30))]
+BAR = re.compile('[█░·─]')
+
+
+def cells(line):
+    # 막대·점선·'─' 덩어리가 시작하는 표시 열들
+    out, prev = [], False
+    for k, ch in enumerate(line):
+        on = bool(BAR.match(ch))
+        if on and not prev:
+            out.append(width(line[:k]))
+        prev = on
+    return out
+
+
+def test_막는_한도만_굵게_화살표_안_막는_한도는_흐리게(tmp_path):
+    shots, _ = drive(tmp_path, GRID, ['j', 'q'], raw=True)    # j: 추천 줄에서 비켜서 색을 본다
+    a = next(l for l in shots[1].split('\n') if 'sample-a' in l)
+    # Fable 43 이 막는다: 굵은 노랑(남은 30 초과는 초록 — 43 은 초록) + ◀. 주간 62·5시간 93 은 흐린 초록.
+    assert '\x1b[1;32m 43◀' in a and '\x1b[2;32m 62 ' in a and '\x1b[2;32m 93 ' in a, repr(a)
+    d = next(l for l in shots[1].split('\n') if 'sample-d' in l)
+    assert '\x1b[1;31m  0✕' in d, repr(d)                     # 소진은 굵은 빨강 ✕
+    plain = ANSI.sub('', shots[0])
+    b = next(l for l in plain.split('\n') if 'sample-b' in l)
+    assert re.search(r' 82◀', b) and b.count('◀') == 1
+
+
+def test_색은_남은_양_기준_30_이하_노랑_10_이하_빨강(tmp_path):
+    shots, _ = drive(tmp_path, [('claude:sample-a', row(75, 4000, 95, 200, 10)),     # 25 · 5 · 90
+                                ('claude:sample-b', row(5, 300, 18, 200, 0))], ['q'], raw=True)
+    a = next(l for l in shots[0].split('\n') if 'sample-a' in l)          # 선택(반전)은 추천 줄 sample-b
+    assert '\x1b[1;31m  5◀' in a and '\x1b[2;33m 25 ' in a and '\x1b[2;32m 90 ' in a, repr(a)
+
+
+def test_5시간_한도_없음과_미보고를_다르게_그린다(tmp_path):
+    shots, _ = drive(tmp_path, GRID, ['q'])
+    frame = last_frame(shots[0])
+    c = next(l for l in frame if ') sample-c' in l)
+    d = next(l for l in frame if ') sample-d' in l)
+    assert '─ 한도 없음' in c and '?' not in c and '·' not in c   # 확정
+    assert re.search(r'·{9} +\?', d) and '한도 없음' not in d     # 추정: 점선 + '?'
+    assert any('? = 5시간 사용량 미보고' in l for l in frame)
+
+
+def test_5시간이_1시간_안에_풀리면_숫자_뒤에_작게(tmp_path):
+    shots, _ = drive(tmp_path, GRID, ['q'])
+    frame = last_frame(shots[0])
+    a = next(l for l in frame if ') sample-a' in l)
+    assert ' 93  ↻45분' in a and a.rstrip().endswith(':' + a.rstrip()[-2:])   # 리셋 칸은 막는 한도(Fable) 것 하나
+    assert '↻' not in next(l for l in frame if ') sample-b' in l)              # 200분 뒤는 표식 없음
+
+
+def test_codex_는_fable_칸이_없고_리셋_칸은_같은_열(tmp_path):
+    shots, _ = drive(tmp_path, GRID, ['q'])
+    frame = last_frame(shots[0])
+    heads = [l for l in frame if '쓸 수 있음' in l]
+    assert len(heads) == 2 and 'Fable' in heads[0] and 'Fable' not in heads[1]
+    assert heads[0].index('리셋(막는 한도)') == heads[1].index('리셋(막는 한도)')
+    claude = next(l for l in frame if ') sample-b' in l)
+    codex = next(l for l in frame if ') cx-a' in l)
+    assert len(cells(claude)) == 3 and len(cells(codex)) == 2, (claude, codex)
+    assert cells(codex) == cells(claude)[:2]
+    assert '─ 한도 없음' in codex and '?' not in codex               # codex 5시간 없음 = 확정
+
+
+@pytest.mark.parametrize('cols,barw', [(120, 9), (80, 5), (40, 0)])
+def test_폭에_따라_막대_9칸_5칸_숫자만(tmp_path, cols, barw):
+    accts = GRID + [('claude:sample-e', no_session_row(5, 5000, 6))]   # sample-c 와 같은 계정 → 'sample-c (=6)'
+    shots, _ = drive(tmp_path, accts, ['q'], cols=cols, ids={2: 'acct-q', 6: 'acct-q'})
+    frame = last_frame(shots[0])
+    assert any(re.search(r'\) samp\S* \(=6\) ', l) for l in frame)       # 40열은 이름이 줄어도 표식과 한 칸은 남는다
+    # 덧말은 통째로이거나 없다 — '· 다른 모델로…' 처럼 반쯤 잘리지 않는다
+    d = next(l for l in frame if ') sample-d' in l)
+    assert ('다른 모델로는 37%' in d) == (cols == 120) and '…' not in d, d
+    assert all(width(l) < cols for l in frame), [l for l in frame if width(l) >= cols]
+    b = next(l for l in frame if ') sample-b' in l)
+    runs = re.findall('[█░]+', b)
+    if barw:
+        assert runs and all(len(x) == barw for x in runs), b
+        starts = {tuple(cells(l)) for l in frame if re.match(r'\s+[▸ ] *\d\) sample-[abc]', l)}
+        assert len(starts) == 1, starts                           # 모든 줄의 막대가 같은 열
+    else:
+        assert not runs and re.search(r' 82◀', b), b             # 40열: 막대 없이 숫자만
+    if cols == 80:
+        h = next(l for l in frame if l.startswith(' Claude'))
+        assert h.rstrip().endswith('리셋') and '…' not in h, h            # 자리가 없으면 '리셋(막는 한도)' 대신 '리셋'
+        assert all(re.search(r'(\d\d:\d\d|뒤)$', l.rstrip()) for l in frame if re.match(r'\s+[▸ ] *\d\) sample-[abc]', l))

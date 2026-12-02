@@ -550,14 +550,13 @@ def timeline_lines():
     out.append('')
     return out
 
-# ── 기본 화면: 계정마다 숫자 하나 + 이유 한 마디 ─────────────────────────────
-# 숫자 = 지금 실제로 쓸 수 있는 양 = min(주간, 5시간, 모델) 남은 양(slack). 막대 셋 중 최소를 사람이 찾지 않게 한다.
-# 이유 = 무엇이 막는지 + 그 한도가 언제 차는지(24시간 안이면 'N시간 뒤', 넘으면 '요일 HH:MM').
-# 추천 줄에는 왜 추천인지 한 마디. 추천 기준(rate)은 그대로 — 표시만 한다.
-# 한도별 막대는 'd'(자세히), 7일 리셋 달력은 't' 로 연다(2026-12-01 사용자: 기본 화면에서 리셋 시각이 세 번 나와 헷갈린다).
+# ── 기본 화면: 계정마다 '쓸 수 있음' 큰 숫자 + 한도 셋 작은 막대 (배치는 아래 '기본 화면 표') ─────────
+# 큰 숫자 = 지금 실제로 쓸 수 있는 양 = min(주간, 5시간, 모델) 남은 양(slack). 막는 한도는 그 칸에 ◀.
+# 리셋 칸 = 막는 한도가 언제 차는지 하나(24시간 안이면 'N시간 뒤', 넘으면 '요일 HH:MM').
+# 추천 이유는 도구 묶음 아래 한 줄. 추천 기준(rate)은 그대로 — 표시만 한다.
+# 리셋 시각·남은 시간 눈금이 있는 큰 막대는 'd'(자세히), 7일 리셋 달력은 't' 로 연다.
 MODE=os.environ.get('CCP_RENDER_VIEW') or 'simple'
 if MODE not in ('simple','detail','cal'): MODE='simple'
-SBARW=10 if COLS>=76 else 5
 
 def lim_label(k): return {'w':t('lim_weekly'),'s':t('lim_session'),'m':mlabel}[k]
 def lim_reset(r,k): return {'w':(r['wm'],r['wt']),'s':(r['sm'],r['stt']),'m':(r['mm'],r['mt'])}[k]
@@ -597,30 +596,21 @@ def sess_unreported(r):
     return bool(r.get('sg'))
 
 def simple_parts(r):
-    """(막대에 그릴 남은 %, 이유, 리셋, 덧말 [(글, 색)]).  막대가 None 이면 ✕ 줄(못 씀)."""
+    """(쓸 수 있는 %, 리셋 칸 글, 덧말 [(글, 색)]).  %가 None 이면 ✕ 줄(조회 못 함) — 그때 리셋 칸 글은 이유."""
     more=[]
     if r['st'] not in ('ok','stale'):
         why=t('keychain_locked') if r['extra']=='keychain-locked' else (t('nologin') if r['st']=='nologin' else t('query_fail'))
-        return None,why,'',more
-    out=used_up(r)
-    if r['grp']==2:
-        m,ts=freed_at(r,out)
-        return None,t('sv_out',k='·'.join(lim_label(x) for x in out)),t('sv_frees',w=short_when(m,ts)) if m is not None else '',more
-    k=r['bk']; m,ts=lim_reset(r,k); when_=short_when(m,ts)
-    nlim=1+(r['s'] is not None)+(r['mp'] is not None)
+        return None,why,more
     if r['slack']<=0:
-        out=out or [k]
-        m,ts=freed_at(r,out); when_=short_when(m,ts)
-        why=t('sv_out',k='·'.join(lim_label(x) for x in out)); rs=t('sv_frees',w=when_) if when_ else ''
-        if k=='m':   # 모델 한도만 바닥 — 다른 모델로는 쓸 수 있다
+        # 바닥난 한도가 둘 이상이면 늦게 풀리는 쪽(그때가 돼야 쓸 수 있다)
+        out=used_up(r) or [r['bk']]
+        m,ts=freed_at(r,out)
+        if out==['m']:   # 모델 한도만 바닥 — 다른 모델로는 쓸 수 있다
             other=min(100-(r['w'] or 0),100-(r['s'] or 0))
             if other>0: more.append((t('sv_other_models',n=other),''))
-    else:
-        why=lim_label(k) if nlim==1 else t('sv_binds',k=lim_label(k))
-        # 5시간 창이 막는 것은 '풀림' — 남은 주간 양이 사라지는 '리셋' 과 다르다(추천 이유의 '리셋이 먼저' 와 헷갈리지 않게)
-        rs=t('sv_frees' if k=='s' else 'sv_reset',w=when_) if when_ else ''
-    if k=='s' and r['w'] is not None: more.append((t('sv_weekly_left',n=100-r['w']),''))
-    return max(r['slack'],0),why,rs,more
+        return 0,short_when(m,ts),more
+    m,ts=lim_reset(r,r['bk'])
+    return r['slack'],short_when(m,ts),more
 
 def simple_tail(r):
     out=[]
@@ -637,48 +627,141 @@ def alias_tag(r):
     # 같은 계정으로 합쳐진 프로필 번호 — 이름 칸 바로 옆 '(=6)'. 줄 끝 메모는 좁은 화면에서 잘려 사라졌다(2026-12-02).
     if not r['aliases']: return ''
     return ' (='+','.join(str(a['i']) if numbered else a['name'] for a in r['aliases'])+')'
-def simple_row(r,hl,whyw,rsw,aliasw=0,markw=0):
+# ── 기본 화면 표 (2026-12-02 사용자: '그래프로도 잘 보이게, Fable·5시간 사용량도 같이') ─────────────
+#  ▸ 5) alpha        43%   ██████░░░  62    █████████  93    ████░░░░░  43◀  목 17:00
+# 큰 숫자 = 쓸 수 있는 양(한도 중 가장 적게 남은 것). 막대·숫자는 남은 양, 색은 남은 양 기준(30 이하 노랑 · 10 이하 빨강).
+# 막는 한도는 굵게 + ◀, 소진은 ✕, 안 막는 한도는 흐리게. 리셋 칸은 막는 한도의 것 하나만 — 5시간 창이 1시간 안에
+# 풀리면 그 숫자 뒤에 '↻23분'(막는 한도가 아니어도). codex 는 모델 한도가 없어 Fable 칸이 비어 있다.
+LIMS={'claude':('w','s','m'),'codex':('w','s')}
+def tool_lims(r): return LIMS.get(r['tool'],('w','s'))
+def lim_used(r,k): return {'w':r['w'],'s':r['s'],'m':r['mp']}[k]
+def scol(rem):
+    if rem is None: return '2'
+    if rem<=0: return '1;31'
+    if rem<=10: return '31'
+    if rem<=30: return '33'
+    return '32'
+def bold(c): return c if c.startswith('1;') or c=='1' else '1;'+c
+def sess_soon(r):
+    m=r['sm']
+    if r['s'] is None or m is None or not (0<m<=60): return ''
+    return t('sv_sess_soon',m=m)
+def lim_head(k,room):
+    full=lim_label(k)
+    if dw(full)<=room: return full
+    short={'w':t('lim_weekly_short'),'s':t('lim_session_short'),'m':mlabel[:1]}[k]
+    return cut(short,room)
+
+def simple_plan(vis):
+    # 넓으면 막대 9칸, 80열 안팎은 5칸, 그래도 안 들어가면 막대 없이 숫자만. 머리글은 칸보다 길면 짧은 이름(주·5h·F).
+    lims=('w','s','m') if any(r['tool']=='claude' for r in vis) else ('w','s')
+    head=2+2+NUMW
+    namew=max([NAMEW]+[dw(r['name']+alias_tag(r))+1 for r in vis])   # 표식까지 넣고 한 칸 띄운다(막대와 붙지 않게)
+    parts=[simple_parts(r) for r in vis]
+    # 리셋 칸(resw)과 덧말('· 다른 모델로는 37%')까지(fullw)의 자리. 막대 폭 단계(9 → 5 → 0)는 리셋 칸만 보고 정하고,
+    # 같은 단계 안에서는 덧말까지 들어가는 배치(큰 머리글·간격·↻ 태그를 줄인 것)를 먼저 고른다.
+    resw=min(10,max([dw(p[1]) for p in parts if p[0] is not None]+[0]))
+    fullw=min(26,max([dw(p[1]+''.join(' · '+x for x,_ in p[2])) for p in parts if p[0] is not None]+[0]))
+    tagw=max([dw(sess_soon(r)) for r in vis if 's' in tool_lims(r)]+[0])   # '↻23분' 자리(5시간 칸)
+    # (막대, 큰 머리글, 간격, ↻ 태그)
+    plans=[(9,True,2,1),(9,False,2,1),(5,True,2,1),(5,False,2,1),(5,False,1,1),(5,False,1,0),(0,False,1,0)]
+    def shape(barw,bigfull,gap,tags):
+        bigw=dw(t('sv_col_usable')) if bigfull else 4
+        cw={k:(barw+1 if barw else 0)+3+1+((tagw+1) if (k=='s' and tagw and tags) else 0) for k in lims}
+        return bigw,cw,head+namew+bigw+gap+sum(cw[k]+gap for k in lims)
+    pick=None
+    for bw in (9,5,0):
+        tier=[p for p in plans if p[0]==bw]
+        pick=next((p for p in tier if shape(*p)[2]+fullw<=COLS-1),None) or next((p for p in tier if shape(*p)[2]+resw<=COLS-1),None)
+        if pick: break
+    barw,bigfull,gap,tags=pick or plans[-1]
+    bigw,cw,fixed=shape(barw,bigfull,gap,tags)
+    if fixed>COLS-1: namew=max(6,namew-(fixed-(COLS-1)))     # 아주 좁으면 이름을 줄인다
+    return dict(lims=lims,head=head,namew=namew,barw=barw,bigw=bigw,gap=gap,cw=cw,tags=bool(tagw and tags),
+                bigtitle=t('sv_col_usable') if bigfull else t('sv_col_usable_short'))
+
+def lim_cell(r,k,P,dim):
+    # 한 칸 = 막대 + 숫자(3) + 표식(◀/✕) [+ ↻ 태그] + 간격 — [(글, 색)]
+    w=P['cw'][k]; bw=P['barw']; g=' '*P['gap']
+    if k not in tool_lims(r): return [(' '*w+g,'')]
+    u=lim_used(r,k)
+    if u is None:
+        if k=='s' and sess_unreported(r):        # 추정: 막대 자리 점선 + '?'
+            return [(pad(('·'*bw+' ' if bw else '')+rpad('?',3),w)+g,'2')]
+        # 확정(5시간 한도 없음 · codex 5시간 · 모델 미보고): 칸에 맞는 첫 문구
+        cands=(['─ '+t('sess_none_short'),'─ '+t('sess_none_tiny')] if k=='s' else [])+['─']
+        txt=next((c for c in cands if dw(c)<=w-1),'─')
+        return [(pad(txt,w)+g,'2')]
+    rem=max(0,100-u)
+    binds=(k==r['bk'])
+    mark='✕' if rem<=0 else ('◀' if binds else ' ')
+    col=scol(rem)
+    if dim: fc=nc='2'
+    elif binds or rem<=0: fc=col; nc=bold(col)
+    else: fc=nc='2;'+col                        # 안 막는 한도는 흐리게
+    segs=[]
+    if bw:
+        f=max(0,min(bw,int(round(rem/100*bw))))
+        if rem>0 and f==0: f=1
+        segs+=([('█'*f,fc)] if f else [])+[('░'*(bw-f)+' ','2')]
+    segs.append((rpad(str(rem),3)+mark,nc))
+    used=(bw+1 if bw else 0)+4
+    tag=sess_soon(r) if (k=='s' and P['tags']) else ''
+    if tag: segs.append((' '+tag,'2')); used+=1+dw(tag)
+    segs.append((' '*max(0,w-used)+g,''))
+    return segs
+
+def simple_row(r,hl,P):
     base,dim,is_rec=row_style(r)
-    pct,why,rs,more=simple_parts(r)
+    pct,rs,more=simple_parts(r)
     numc=(f'{r["i"]})'.rjust(NUMW-1)+' ') if numbered else ''
+    tag=alias_tag(r)
+    namec=pad(cut(r['name'],max(1,P['namew']-1-dw(tag)))+tag,P['namew'])
     tail=simple_tail(r)
-    namec=pad(r['name']+alias_tag(r),NAMEW+aliasw)
     if pct is None:
-        # 못 쓰는 계정은 막대 없이 한 줄: ✕ 번호) 이름 · 이유 · 언제 풀리는지
-        segs=[('  ✕ '+numc+namec,base),(why+(' · '+rs if rs else ''),base)]
+        # 조회 못 한 계정은 막대 없이 한 줄: ✕ 번호) 이름 · 이유
+        segs=[('  ✕ '+numc+namec,base),(rs,base)]
     else:
-        b=(pbar(pct,SBARW) if hl else cbar(pct,SBARW,None,dim))
-        # 세션 미보고: 숫자 바로 뒤 '?' — 5시간 사용량을 모른 채 낸 추정. 칸을 따로 두지 않는다(맨 아래 한 줄이 뜻을 적는다).
-        mark='?' if sess_unreported(r) else ''
-        segs=[('  '+('▸ ' if is_rec else '  ')+numc+namec,base),(b,''),
-              (' '+rpad(f'{pct}%',4),base if dim else remcol(pct)),(pad(mark,markw)+'  ',base or '33'),
-              (pad(why,whyw)+'  ','1;31' if (pct==0 and not dim) else base),(pad(rs,rsw),base)]
-        for txt,c in more: segs.append(('  '+txt,base or c))
+        segs=[('  '+('▸ ' if is_rec else '  ')+numc+namec,base),
+              (rpad(f'{pct}%',P['bigw'])+' '*P['gap'],base if dim else bold(scol(pct)))]
+        for k in P['lims']: segs+=lim_cell(r,k,P,dim)
+        segs.append((rs,base))
+        # 덧말('다른 모델로는 37%')은 통째로 들어갈 때만 — 반쯤 잘린 '· 다른 모델로…' 는 읽히지 않는다
+        for txt,c in more:
+            if sum(vw(x) for x,_ in segs)+dw(' · '+txt)<=COLS-1: segs.append((' · '+txt,base or c))
     if stale_note(r): tail=tail[:1]+[(stale_note(r),'2')]+tail[1:]          # '15% 이하' 바로 뒤
-    for txt,c in tail: segs.append(('  '+txt,base if (dim and c!='1;32') else c))
+    for txt,c in tail:
+        # 꼬리말도 통째로 들어갈 때만('15…' 는 읽히지 않는다). 낡은 값 메모는 잘려도 아래 알림 줄로 다시 나온다.
+        if txt!=stale_note(r) and sum(vw(x) for x,_ in segs)+2+dw(txt)>COLS-1: continue
+        segs.append(('  '+txt,base if (dim and c!='1;32') else c))
     full=sum(vw(x) for x,_ in segs)
     return finish(segs,hl),(full>COLS-1 and bool(stale_note(r)))
+
+def simple_head(tool,P):
+    name=TOOLNAME.get(tool,tool)
+    g=' '*P['gap']
+    segs=[(pad(cut(' '+name,P['head']+P['namew']),P['head']+P['namew']),'1;36'),
+          (rpad(cut(P['bigtitle'],P['bigw']),P['bigw'])+g,'2')]
+    for k in P['lims']:
+        lab=lim_head(k,P['cw'][k]) if k in LIMS.get(tool,('w','s')) else ''
+        segs.append((pad(lab,P['cw'][k])+g,'2'))
+    room=COLS-1-sum(vw(x) for x,_ in segs)
+    segs.append((t('sv_col_reset') if dw(t('sv_col_reset'))<=room else t('sv_col_reset_short'),'2'))
+    return finish(segs,False)
 
 def build_simple(hl_idx):
     hr=rows[hl_idx] if hl_idx is not None else None
     if hr is not None and hr['alias_of'] is not None: hr=hr['alias_of']   # 합쳐진 줄을 고르면 대표 줄이 밝아진다
     vis=[r for r in rows if r['alias_of'] is None]
-    parts=[simple_parts(r) for r in vis]
-    whyw=min(18,max([dw(p[1]) for p in parts if p[0] is not None]+[0]))
-    rsw=min(16,max([dw(p[2]) for p in parts if p[0] is not None]+[0]))
-    # '?' 칸(세션 미보고)은 한 줄이라도 있을 때만 한 칸. 같은 계정 표식 '(=6)' 은 이름 칸을 그만큼 넓힌다.
-    unrep=any(sess_unreported(r) and p[0] is not None for r,p in zip(vis,parts))
-    markw=1 if unrep else 0
-    # 이름 칸 = 가장 긴 '이름 (=N)' + 한 칸. 이름 칸이 꽉 차면 막대와 붙었다('amc… (=4)█████' — 2026-12-02).
-    aliasw=max([dw(r['name']+alias_tag(r))+1-NAMEW for r in vis]+[0])
+    P=simple_plan(vis)
+    unrep=any(sess_unreported(r) and r['st'] in ('ok','stale') for r in vis)
     lines=['']; notes=[]; curtool=None
     for r in vis:
         if r['tool']!=curtool:
             if curtool is not None: lines+=rec_lines(curtool)
-            first=curtool is None; curtool=r['tool']
-            name=TOOLNAME.get(curtool,curtool)
-            lines.append(C(cut(' '+(t('sv_head',tool=name) if first else name),COLS-1),'1;36'))
-        ln,cutoff=simple_row(r,r is hr,whyw,rsw,aliasw,markw)
+            curtool=r['tool']
+            lines.append(simple_head(curtool,P))
+        ln,cutoff=simple_row(r,r is hr,P)
         lines.append(ln)
         if cutoff: notes.append(C(cut('    '+cut(r['name'],NAMEW)+' · '+stale_note(r),COLS-1),'2'))
     if curtool is not None: lines+=rec_lines(curtool)

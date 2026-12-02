@@ -276,7 +276,7 @@ print "파이프 메뉴: d·t 는 화면만 바꾸고, 숫자가 붙어야 삭�
 out="$(zsh -c "source '$REPO/ccp.zsh' 2>&1; printf 'd\\nt\\nq\\n' | ccp" 2>&1)"
 check "d 혼자 = 자세히(한도별 막대 화면)"   "$out" "세션 남음"
 # 가짜 HOME 은 전부 미로그인이라 달력 줄은 비고 기본 목록만 남는다 — 처음 + t 로 기본 목록이 두 번 그려진다
-check "t 혼자 = 리셋 달력(기본 목록과 함께 다시 그림)" "$(print -r -- "$out" | grep -c '지금 쓸 수 있는 양') 번" "2 번"
+check "t 혼자 = 리셋 달력(기본 목록과 함께 다시 그림)" "$(print -r -- "$out" | grep -c '^ Claude .*쓸 수 있음') 번" "2 번"
 check "d·t 로는 아무것도 지우지 않는다"    "$(cat "$TSV")" "team"
 check "안내줄에 d·t 가 있다"               "$out" "d) 자세히 · t) 리셋 달력"
 

@@ -304,9 +304,11 @@ def test_renderer_shows_session_unreported_not_new_window(tmp_path):
     # 기본 화면: 세션 미보고는 제한 없음으로 보고, 5시간이 막는다고 말하지 않는다
     env['CCP_RENDER_VIEW'] = 'simple'
     result = subprocess.run([sys.executable, str(renderer), str(tmp_path), '-', '', 'claude:test'], capture_output=True, text=True, check=True, env=env)
-    # 숫자 뒤 '?' = 5시간 사용량을 모른 채 낸 추정(맨 아래 '? = 5시간 사용량 미보고' 한 줄이 뜻을 적는다)
-    assert '38%?' in result.stdout and 'Fable 한도가 막음' in result.stdout and '? = 5시간 사용량 미보고' in result.stdout
-    assert '5시간 한도가 막음' not in result.stdout and '새 창' not in result.stdout and '조회 실패' not in result.stdout
+    # 5시간 칸은 점선 + '?' = 모른 채 낸 추정(맨 아래 '? = 5시간 사용량 미보고' 한 줄이 뜻을 적는다). 막는 것은 Fable(◀).
+    import re
+    line = next(l for l in result.stdout.splitlines() if 'test' in l)
+    assert re.search(r' 38% .* 66 .*·+ +\? .* 38◀', line) and '? = 5시간 사용량 미보고' in result.stdout, line
+    assert line.count('◀') == 1 and '새 창' not in result.stdout and '조회 실패' not in result.stdout
 
 
 def test_신선한_스냅숏에는_cache_메모가_없고_낡으면_붙는다(monkeypatch, tmp_path):

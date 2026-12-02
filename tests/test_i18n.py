@@ -71,7 +71,7 @@ def _render(lang, tmp, mode="-", view="simple"):
 def test_렌더러가_네_언어로_돈다():
     want = {"ko": "지금 쓸 수 있음", "en": "available now", "ja": "今使える", "zh": "现在可用"}
     for lang in ccp_i18n.LANGS:
-        head = ccp_i18n.t("sv_head", lang, tool="Claude")
+        head = ccp_i18n.t("sv_col_usable", lang)     # 기본 화면 표 머리글 '쓸 수 있음'
         with tempfile.TemporaryDirectory() as tmp:
             _fake_rows(tmp)
             for mode in ("-", "num"):
