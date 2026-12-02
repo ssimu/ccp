@@ -226,10 +226,10 @@ def test_80열에서도_줄이_넘치지_않고_낡은_값_표시는_남는다(t
 
 # ── 키: d 자세히 · t 달력 · x 삭제 · 엔터 ───────────────────────────────────
 
-def drive(tmp_path, accounts, keys):
+def drive(tmp_path, accounts, keys, cols=120, raw=False):
     """가짜 터미널에서 메뉴를 띄우고 keys 를 하나씩 누른다. (화면 글, _meta) 를 돌려준다."""
     specs = setup(tmp_path, accounts)
-    env = dict(os.environ, HOME=str(tmp_path), CCP_CONFIG_DIR=str(tmp_path), CCP_LANG='ko', COLUMNS='120', LINES='40')
+    env = dict(os.environ, HOME=str(tmp_path), CCP_CONFIG_DIR=str(tmp_path), CCP_LANG='ko', COLUMNS=str(cols), LINES='40')
     env.pop('CCP_RENDER_VIEW', None)
     pid, fd = pty.fork()
     if pid == 0:
@@ -250,12 +250,13 @@ def drive(tmp_path, accounts, keys):
                     return
                 buf += chunk
     pump(1.0)
-    shots = []
+    clean = (lambda b: b.decode('utf-8', 'replace')) if raw else (lambda b: ANSI.sub('', b.decode('utf-8', 'replace')))
+    shots = [clean(buf)]   # shots[0] = 처음 그린 기본 화면
     for k in keys:
         mark = len(buf)
         os.write(fd, k.encode())
         pump(0.6)
-        shots.append(ANSI.sub('', buf[mark:].decode('utf-8', 'replace')))
+        shots.append(clean(buf[mark:]))
     pump(1.0)
     os.waitpid(pid, 0)
     os.close(fd)
@@ -267,9 +268,9 @@ ACCTS = [('claude:기본', row(10, 3000, 10, 100, 10)), ('claude:alpha', row(5, 
 
 def test_d_는_자세히_t_는_달력_다시_누르면_기본_화면(tmp_path):
     shots, meta = drive(tmp_path, ACCTS, ['d', 'd', 't', 'q'])
-    assert '┃' in shots[0] and '주간 남음' in shots[0]                 # d: 한도별 막대
-    assert '한도 중 가장 적게 남은 것' in shots[1] and '┃' not in shots[1]  # d 다시: 기본 화면
-    assert '주간 리셋 시점' in shots[2]                                 # t: 달력
+    assert '┃' in shots[1] and '주간 남음' in shots[1]                 # d: 한도별 막대
+    assert '한도 중 가장 적게 남은 것' in shots[2] and '┃' not in shots[2]  # d 다시: 기본 화면
+    assert '주간 리셋 시점' in shots[3]                                 # t: 달력
     assert 'sel\t-1' in meta and 'act' not in meta                      # 아무것도 지우지 않았다
 
 
@@ -285,5 +286,83 @@ def test_자세히_화면에서도_엔터는_고른_계정을_연다(tmp_path):
 
 def test_기본_화면_맨_아래는_키_안내_한_줄(tmp_path):
     shots, _ = drive(tmp_path, ACCTS, ['j', 'q'])
-    tail = [l for l in shots[0].splitlines() if l.strip()][-1]
+    tail = [l for l in shots[1].splitlines() if l.strip()][-1]
     assert '엔터 = 0) 기본' in tail and 'd 자세히' in tail and 't 리셋 달력' in tail and 'x 삭제' in tail
+
+
+# ── 동시 소진 · 세션 미보고 · 좁은 화면의 키 안내와 달력 (2026-12-02 Codex 리뷰) ──────
+
+def test_주간과_5시간이_함께_바닥나면_늦게_풀리는_쪽을_적는다(tmp_path):
+    _, out = render(tmp_path, [
+        ('claude:both', row(100, 60, 100, 240, 10)),        # 주간 1시간 뒤 · 5시간 4시간 뒤 리셋 → 4시간 뒤에야 쓸 수 있다
+        ('claude:ok', row(10, 3000, 10, 100, 10)),
+    ])
+    b = line_of(out, 'both')
+    assert '4시간 뒤 풀림' in b and '1시간 뒤' not in b and '주간·5시간 소진' in b
+
+
+def test_5시간과_모델이_함께_바닥나면_늦게_풀리는_쪽을_적는다(tmp_path):
+    _, out = render(tmp_path, [
+        ('claude:both', row(10, 600, 100, 60, 100)),         # 5시간 1시간 뒤 · Fable(주간 리셋과 같이) 10시간 뒤
+        ('claude:ok', row(10, 3000, 10, 100, 10)),
+    ])
+    b = line_of(out, 'both')
+    assert '10시간 뒤 풀림' in b and '1시간 뒤' not in b and '5시간·Fable 소진' in b
+    assert '다른 모델로는' not in b                          # 5시간이 바닥이라 다른 모델로도 못 쓴다
+
+
+def test_세션_미보고는_숫자_옆에_표식을_남기고_codex_는_붙이지_않는다(tmp_path):
+    _, out = render(tmp_path, [
+        ('claude:unrep', row(20, 3000)),                     # 주간 20% 사용 · 세션 빈칸 → 80% 는 추정
+        ('claude:full', row(20, 3000, 10, 100, 10)),
+        ('codex:cx', row(20, 3000)),                         # codex 는 5시간 한도가 없다(확정) — 표식 없음
+    ])
+    u = line_of(out, 'unrep')
+    assert re.search(r'80%\s+세션 미보고', u)
+    assert '세션 미보고' not in line_of(out, 'full') and '세션 미보고' not in line_of(out, 'cx')
+
+
+def width(line):
+    import unicodedata
+    return sum(2 if unicodedata.east_asian_width(c) in 'WF' else 1 for c in line)
+
+
+def last_frame(shot):
+    # 마지막으로 그린 블록 = 맨 끝 키 안내 줄까지. 줄마다 '\r\033[2K' 로 시작하므로 \r 뒤만 본다.
+    return [l.split('\r')[-1] for l in shot.replace('\r\n', '\n').split('\n') if l.split('\r')[-1].strip()]
+
+
+@pytest.mark.parametrize('cols', [80, 40])
+@pytest.mark.parametrize('keys', [[], ['d'], ['t']], ids=['기본', '자세히', '달력'])
+def test_좁은_폭에서도_키_안내에_x_삭제와_q_닫기가_보인다(tmp_path, keys, cols):
+    accts = [('claude:기본', row(10, 3000, 10, 100, 10)), ('claude:a-rather-long-name', row(5, 900, 5, 100, 5)),
+             ('claude:unrep', row(20, 3000))]
+    shots, _ = drive(tmp_path, accts, keys + ['q'], cols=cols)
+    frame = last_frame(shots[-2])
+    tail = frame[-1]
+    assert 'x 삭제' in tail and ('q 닫기' in tail or 'Esc/q 취소' in tail), tail
+    assert all(width(l) < cols for l in frame), [l for l in frame if width(l) >= cols]
+    if keys != ['d'] and cols == 80:
+        # 80열에서는 짧은 표식('미보고')으로 — 표식 때문에 리셋 시각이 잘리지 않는다
+        u = next(l for l in frame if ') unrep' in l)
+        assert '미보고' in u and u.rstrip().endswith('리셋'), u
+
+
+def test_달력_키_안내는_돌아가는_법을_한_번만(tmp_path):
+    shots, _ = drive(tmp_path, ACCTS, ['t', 'q'], cols=120)
+    tail = last_frame(shots[1])[-1]
+    assert tail.count('리셋 달력') == 1 and tail.count('기본 화면') == 1 and 'x 삭제' in tail
+
+
+@pytest.mark.parametrize('cols', [40, 80])
+def test_좁은_폭에서도_달력_줄이_넘치지_않는다(tmp_path, cols):
+    accts = [('claude:기본', row(10, 3000, 10, 100, 10)), ('claude:alpha', row(5, 900, 5, 100, 5)),
+             ('codex:cx', row(30, 5000))]
+    shots, _ = drive(tmp_path, accts, ['t', 'j', 'q'], cols=cols, raw=True)
+    for shot in shots[1:3]:
+        frame = last_frame(ANSI.sub('', shot))
+        assert any('●' in l for l in frame)
+        assert all(width(l) < cols for l in frame), [l for l in frame if width(l) >= cols]
+    # j 로 다시 그릴 때 커서를 올리는 줄 수 = 달력 화면이 그린 줄 수(줄바꿈이 없어야 화면 줄 수와 같다)
+    drawn = shots[1].count('\x1b[2K')
+    assert re.findall(r'\x1b\[(\d+)A', shots[2]) == [str(drawn)]

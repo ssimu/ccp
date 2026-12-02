@@ -194,6 +194,7 @@ M = {
                         "Enter = {rec} · d 详情（各额度条形） · t 重置日历 · ↑↓ 移动 · a 添加 · e 编辑 · x 删除 · q 关闭"),
     "sv_keys_back":    ("{view} · {k} 다시 누르면 기본 화면", "{view} · press {k} again for the main view",
                         "{view} · もう一度 {k} で基本画面", "{view} · 再按 {k} 返回主界面"),
+    "sv_keys_back_short": ("{k} 기본 화면", "{k} main view", "{k} 基本画面", "{k} 主界面"),
     "sv_view_detail":  ("자세히", "details", "詳細", "详情"),
     "sv_view_cal":     ("리셋 달력", "reset calendar", "リセット暦", "重置日历"),
 

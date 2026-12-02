@@ -198,7 +198,7 @@ def no_rec_lines():
         if low is not None:
             msg,code=t('warn_all_low',low=LOW,i=low["i"],name=low["name"],which=low['lowk'],n=max(low['slack'],0)),'1;33'
         elif soon is not None:
-            when_=left(soon['sm'] if soon['grp']==1 else soon['wm'])
+            when_=left(free_minutes(soon))      # 둘 이상 바닥나면 늦게 풀리는 쪽
             kind=SESSION if soon['grp']==1 else WEEKLY
             msg,code=t('warn_none_soon',i=soon["i"],name=soon["name"],kind=kind,when=when_),'1;33'
         else:
@@ -240,8 +240,8 @@ def note_of(r,short,full=False):
         why+=t('note_reset_in',t=left(r['bm']) or t('seven_days'))
     if is_rec: note=t('note_rec')+' · '+why if g==0 else t('note_rec')
     elif g==0: note=why
-    elif g==1: note=t('note_sess_out') + ('' if short else t('note_frees_in',t=left(r['sm']) or '?'))
-    elif g==2: note=t('note_week_out') + ('' if short else t('note_frees_in',t=left(r['wm']) or '?'))
+    elif g==1: note=t('note_sess_out') + ('' if short else t('note_frees_in',t=left(free_minutes(r)) or '?'))   # 함께 바닥난 한도 중 늦게 풀리는 쪽
+    elif g==2: note=t('note_week_out') + ('' if short else t('note_frees_in',t=left(free_minutes(r)) or '?'))
     elif r['extra']=='keychain-locked': note='— '+t('keychain_locked'); r['extra']=''
     else:      note='— '+(t('nologin') if r['st']=='nologin' else t('query_fail'))
     if g==0 and r['mp'] is not None and r['mp']>=100:
@@ -508,6 +508,8 @@ def timeline_lines():
     if not data: return []
     now=_dt.datetime.now()
     TLW=max(21,min(63,COLS-1-(4+NAMEW+2+2+30)))
+    # 좁은 터미널(40열 등): 축이 줄을 넘으면 줄바꿈돼 다시 그리기(커서 이동량)가 어긋난다 — 이름 뒤 남는 폭에 맞춘다.
+    TLW=max(7,min(TLW,COLS-1-(4+NAMEW+2)))
     SPAN=7*1440
     def pos(m): return max(0,min(TLW-1,int(m/SPAN*TLW)))
     # 자정 눈금
@@ -518,8 +520,8 @@ def timeline_lines():
     hdr=[' ']*TLW
     for p_,lab in ticks:
         if p_+1<TLW: hdr[p_]=lab; hdr[p_+1]=''
-    out=[C(t('tl_header'),'2'),
-         C(' '*(4+NAMEW+2)+''.join(hdr),'2')]
+    out=[C(cut(t('tl_header'),COLS-1),'2'),
+         C(cut(' '*(4+NAMEW+2)+''.join(hdr),COLS-1),'2')]
     data.sort(key=lambda r:(r['wm'] is None, r['wm'] if r['wm'] is not None else 0, r['i']))
     for r in data:
         base,dim,_=row_style(r)
@@ -529,10 +531,9 @@ def timeline_lines():
         bp=r['bindp'] if r['bindp'] is not None else w
         col='2' if r['st']=='stale' else '1;31' if bp>=100 else '31' if bp>=90 else '33' if bp>=70 else '32'
         if r['wm'] is None:
-            line=C(' '*4+pad(cut(r['tl'],NAMEW),NAMEW)+'  ',base)+C(''.join(axis),'2')+'  '+C(t('rd_new') if w==0 else '-',base)
+            line=finish([(' '*4+pad(cut(r['tl'],NAMEW),NAMEW)+'  ',base),(''.join(axis),'2'),('  '+(t('rd_new') if w==0 else '-'),base)],False)
         else:
             p_=pos(r['wm']); axis[p_]='●'
-            body=C(''.join(axis[:p_]),'2')+C('●',col)+C(''.join(axis[p_+1:]),'2')
             room=max(0,COLS-1-(4+NAMEW+2+TLW+2))
             wh=when(r['wm'],r['wt'])
             desc=t('rd_soon')
@@ -542,7 +543,9 @@ def timeline_lines():
                 for cand in cands:
                     desc=cand
                     if dw(cand)<=room: break
-            line=C(' '*4+pad(cut(r['tl'],NAMEW),NAMEW)+'  ',base)+body+'  '+C(cut(desc,room),note_col(r,base))
+            segs=[(' '*4+pad(cut(r['tl'],NAMEW),NAMEW)+'  ',base),(''.join(axis[:p_]),'2'),('●',col),(''.join(axis[p_+1:]),'2')]
+            if room>0: segs.append(('  '+cut(desc,room),note_col(r,base)))
+            line=finish(segs,False)
         out.append(line)
     out.append('')
     return out
@@ -578,18 +581,36 @@ def rec_why(r):
     if r['slack']>=max(x['slack'] for x in pool): return t('why_most')
     return t('why_rate')
 
+def used_up(r):
+    # 바닥난 한도들(w·s·m). 둘 이상 바닥나면 가장 늦게 풀리는 것이 지나야 쓸 수 있다.
+    return [k for k,v in (('w',r['w']),('s',r['s']),('m',r['mp'])) if v is not None and v>=100]
+def freed_at(r,ks):
+    # 바닥난 한도들 중 가장 늦은 리셋 (분, 시각).  리셋을 모르는 한도는 셈에서 뺀다.
+    known=[lim_reset(r,k) for k in ks if lim_reset(r,k)[0] is not None]
+    return max(known,key=lambda x:x[0]) if known else (None,'')
+def free_minutes(r):
+    # 못 쓰는 계정이 다시 쓸 수 있게 되는 데 남은 분(추천 없음 안내에도 쓴다)
+    return freed_at(r,used_up(r) or [r['bk'] or 'w'])[0]
+def sess_unreported(r):
+    # claude 는 5시간 한도가 늘 있다 — 빈칸은 'API 가 안 줌'(모름)이지 '없음' 이 아니다. codex 는 주간만 있다(확정).
+    return r['tool']=='claude' and r['st'] in ('ok','stale') and r['s'] is None
+
 def simple_parts(r):
     """(막대에 그릴 남은 %, 이유, 리셋, 덧말 [(글, 색)]).  막대가 None 이면 ✕ 줄(못 씀)."""
     more=[]
     if r['st'] not in ('ok','stale'):
         why=t('keychain_locked') if r['extra']=='keychain-locked' else (t('nologin') if r['st']=='nologin' else t('query_fail'))
         return None,why,'',more
+    out=used_up(r)
     if r['grp']==2:
-        return None,t('sv_out',k=t('lim_weekly')),t('sv_frees',w=short_when(r['wm'],r['wt'])) if r['wm'] is not None else '',more
+        m,ts=freed_at(r,out)
+        return None,t('sv_out',k='·'.join(lim_label(x) for x in out)),t('sv_frees',w=short_when(m,ts)) if m is not None else '',more
     k=r['bk']; m,ts=lim_reset(r,k); when_=short_when(m,ts)
     nlim=1+(r['s'] is not None)+(r['mp'] is not None)
     if r['slack']<=0:
-        why=t('sv_out',k=lim_label(k)); rs=t('sv_frees',w=when_) if when_ else ''
+        out=out or [k]
+        m,ts=freed_at(r,out); when_=short_when(m,ts)
+        why=t('sv_out',k='·'.join(lim_label(x) for x in out)); rs=t('sv_frees',w=when_) if when_ else ''
         if k=='m':   # 모델 한도만 바닥 — 다른 모델로는 쓸 수 있다
             other=min(100-(r['w'] or 0),100-(r['s'] or 0))
             if other>0: more.append((t('sv_other_models',n=other),''))
@@ -612,7 +633,7 @@ def stale_note(r):
     # claude 의 메모 = 낡은 값/추정과 관측 시각. 숫자를 믿어도 되는지가 걸린 말이라 잘리면 따로 한 줄로 낸다.
     return r['extra'] if r['tool']=='claude' and r['extra'] and r['extra']!='keychain-locked' else ""
 
-def simple_row(r,hl,whyw,rsw):
+def simple_row(r,hl,whyw,rsw,markw=0):
     base,dim,is_rec=row_style(r)
     pct,why,rs,more=simple_parts(r)
     numc=(f'{r["i"]})'.rjust(NUMW-1)+' ') if numbered else ''
@@ -624,6 +645,8 @@ def simple_row(r,hl,whyw,rsw):
         b=(pbar(pct,SBARW) if hl else cbar(pct,SBARW,None,dim))
         segs=[('  '+('▸ ' if is_rec else '  ')+numc+pad(r['name'],NAMEW),base),(b,''),
               (' '+rpad(f'{pct}%',4)+'  ',base if dim else remcol(pct)),
+              # 세션 미보고: 숫자가 5시간 한도를 모른 채 나온 추정이라는 표식 — 숫자 바로 옆, 줄 끝 덧말처럼 잘리지 않게
+              (pad(MARK if sess_unreported(r) else '',markw)+('  ' if markw else ''),base or '33'),
               (pad(why,whyw)+'  ','1;31' if (pct==0 and not dim) else base),(pad(rs,rsw),base)]
         for txt,c in more: segs.append(('  '+txt,base or c))
     if stale_note(r): tail=tail[:1]+[(stale_note(r),'2')]+tail[1:]          # 추천 이유 바로 뒤
@@ -638,18 +661,26 @@ def build_simple(hl_idx):
     parts=[simple_parts(r) for r in vis]
     whyw=min(18,max([dw(p[1]) for p in parts if p[0] is not None]+[0]))
     rsw=min(16,max([dw(p[2]) for p in parts if p[0] is not None]+[0]))
+    # 세션 미보고 표식 칸: 줄이 넘쳐 리셋 시각이 잘리면 짧은 표식('미보고')으로
+    global MARK
+    MARK=''
+    if any(sess_unreported(r) and p[0] is not None for r,p in zip(vis,parts)):
+        fixed=2+2+(NUMW if numbered else 0)+NAMEW+SBARW+7+whyw+2+rsw
+        MARK=next((m for m in (t('sess_unreported_short'),t('sess_unreported_tiny')) if fixed+dw(m)+2<=COLS-1),t('sess_unreported_tiny'))
+    markw=dw(MARK)
     lines=['']; notes=[]; curtool=None
     for r in vis:
         if r['tool']!=curtool:
             first=curtool is None; curtool=r['tool']
             name=TOOLNAME.get(curtool,curtool)
             lines.append(C(cut(' '+(t('sv_head',tool=name) if first else name),COLS-1),'1;36'))
-        ln,cutoff=simple_row(r,r is hr,whyw,rsw)
+        ln,cutoff=simple_row(r,r is hr,whyw,rsw,markw)
         lines.append(ln)
         if cutoff: notes.append(C(cut('    '+cut(r['name'],NAMEW)+' · '+stale_note(r),COLS-1),'2'))
     return lines+notes+no_rec_lines()
 
 
+MARK=''
 FORCED=False
 def build_detail(hl_idx):
     # 'd' 화면: 한도별 막대(그래프) 또는 표('v' 로 바꾼다). 리셋 달력은 't' 로 따로.
@@ -711,17 +742,45 @@ from ccp_keys import KeyReader   # 한 번에 여러 키가 들어와도(연타�
 hl=rows.index(rec) if rec is not None else 0
 NOTICE=None   # 무시된 키에 대한 한 줄 안내. 다음 키를 누르면 사라진다.
 if all(r['name']==t('default') for r in rows): NOTICE=t('key_empty')   # 첫 설치: 기본만 있을 때
+def fit_keys(items,room):
+    # items = [(글 또는 (긴 글, 짧은 글), 버림 순서)]. 순서 0 은 끝까지 남긴다(x 삭제 · q 닫기).
+    # 폭이 모자라면 순서가 큰 것(↑↓ 이동 같은 덜 중요한 안내)부터 뺀다 — 뒤에서 잘려 x/q 가 사라지지 않게.
+    # 짧은 글이 있는 항목은 제 차례에 빠지지 않고 짧은 글로 바뀌어 남는다.
+    items=[([x] if isinstance(x,str) else list(x),o) for x,o in items]
+    joined=lambda: ' · '.join(a[0] for a,_ in items)
+    while dw(joined())>room and any(o>0 for _,o in items):
+        drop=max(o for _,o in items)
+        items=[(a[1:],0) if (o==drop and len(a)>1) else (a,o) for a,o in items if not (o==drop and len(a)==1)]
+    return cut(joined(),room)
+def min_keys(items):
+    # 끝까지 남는 안내(순서 0 + 짧은 글)의 폭 — 이마저 안 들어가면 줄 머리(이름)를 줄인다
+    return dw(' · '.join((x if isinstance(x,str) else x[-1]) for x,o in items if o==0 or not isinstance(x,str)))
+def key_items(text,order):
+    # 사전의 안내 문구를 ' · ' 로 나눠 항목마다 버림 순서를 붙인다(네 언어 모두 같은 구분자).
+    return list(zip(text.split(' · '),order))
 def target_line(k):
     r=rows[k]
     if MODE=='simple' and not NOTICE:
         # 기본 화면의 맨 아래 한 줄 = 범례 겸 키 안내. 엔터가 무엇을 여는지부터.
-        return C(cut('  '+t('sv_keys',rec=f'{r["i"]}) {r["name"]}'),COLS-1),'2')
+        # 엔터 · d · t · ↑↓ · a · e · x · q
+        items=key_items(t('sv_keys',rec=f'{r["i"]}) {r["name"]}'),(2,3,3,6,5,4,0,0))
+        items[0]=((items[0][0],t('sv_keys',rec=f'{r["i"]})').split(' · ')[0]),2)   # 좁으면 이름 없이 번호만
+        return C('  '+fit_keys(items,COLS-3),'2')
     head=f'  ▶ {r["i"]}) {r["name"]}  '
     if NOTICE: return C(head,"1")+C(cut(NOTICE,COLS-1-dw(head)),'1;33')
     if MODE=='cal':
-        return C(head,"1")+C(cut(t('sv_keys_back',view=t('sv_view_cal'),k='t')+' · '+t('key_help',other='d '+t('sv_view_detail')),COLS-1-dw(head)),'2')
-    other=(t('key_narrow') if PLAN is None else t('key_forced')) if FORCED else (t('key_table') if VIEW=='graph' else t('key_graph'))
-    return C(head,"1")+C(cut(t('sv_keys_back',view=t('sv_view_detail'),k='d')+' · '+t('key_help',other=other),COLS-1-dw(head)),'2')
+        # 달력: 이 화면 이름과 돌아가는 법은 한 번만, 그다음 다른 키. 'd 자세히' 는 기본 화면 안내에서 가져온다.
+        other='d '+t('sv_view_detail')
+    else:
+        other=(t('key_narrow') if PLAN is None else t('key_forced')) if FORCED else (t('key_table') if VIEW=='graph' else t('key_graph'))
+    view,kk=(t('sv_view_cal'),'t') if MODE=='cal' else (t('sv_view_detail'),'d')
+    # 돌아가는 법 · Enter · ↑↓ · 숫자 · {other} · a · e · x · Esc/q
+    items=[((t('sv_keys_back',view=view,k=kk),t('sv_keys_back_short',k=kk)),3)]+key_items(t('key_help',other=other),(2,6,7,1,5,4,0,0))
+    items[-1]=((items[-1][0],t('sv_keys',rec='').split(' · ')[-1]),1)   # 아주 좁으면 'Esc/q 취소' → 'q 닫기'
+    if dw(head)+min_keys(items)>COLS-1:
+        room=COLS-1-min_keys(items)-dw(f'  ▶ {r["i"]}) ')-2
+        head=f'  ▶ {r["i"]}) '+(cut(r['name'],room)+'  ' if room>=2 else ' ')   # 그래도 모자라면 번호만
+    return C(head,"1")+C(fit_keys(items,COLS-1-dw(head)),'2')
 def step(k,d):
     # 위아래 이동. 기본 화면·달력에서는 합쳐진 줄(같은 계정)을 건너뛴다.
     for _ in range(len(rows)):
