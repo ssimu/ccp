@@ -83,8 +83,8 @@ def test_renderer_estimates_visible_and_metadata_hidden(tmp_path, lang, word, vi
     env = dict(os.environ, HOME=str(tmp_path), CCP_CONFIG_DIR=str(tmp_path), CCP_LANG=lang)
     result = subprocess.run([sys.executable, str(ROOT / 'ccp_render.py'), str(tmp_path), '-', '', 'claude:sample'],
                             env=env, text=True, capture_output=True, check=True)
-    # 리셋이 지나 추정한 주간·Fable 은 다시 가득(막대 칸의 남은 양 100)
-    assert word in result.stdout and re.search(r'█ +100', result.stdout), result.stdout
+    # 리셋이 지나 추정한 주간·Fable 은 다시 가득(막대 칸의 남은 양 100%)
+    assert word in result.stdout and re.search(r'━ +100%', result.stdout), result.stdout
     assert 'ccp:v1:' not in result.stdout
 
 

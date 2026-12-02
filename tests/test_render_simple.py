@@ -66,11 +66,11 @@ def test_큰_숫자는_세_한도의_최소이고_막는_한도에만_화살표(
     ])
     a, b, g = line_of(out, 'alpha'), line_of(out, 'beta'), line_of(out, 'gamma')
     # 큰 숫자 하나(%) + 한도 셋의 남은 양(주간 · 5시간 · Fable). 막는 한도 숫자 뒤에만 ◀
-    assert re.search(r' 43%.* 62 .* 80 .* 43◀', a), a
-    assert re.search(r' 90%.* 96 .* 90◀.* 94 ', b), b
-    assert re.search(r' 70%.* 70◀.* 95 .* 90 ', g), g
+    assert re.search(r' 43% .* 62% .* 80% .* 43%◀', a), a
+    assert re.search(r' 90% .* 96% .* 90%◀.* 94% ', b), b
+    assert re.search(r' 70% .* 70%◀.* 95% .* 90% ', g), g
     for l in (a, b, g):
-        assert l.count('◀') == 1 and len(re.findall(r'\d+%', l)) == 1 and '✕' not in l
+        assert l.count('◀') == 1 and len(re.findall(r'\d+%', l)) == 4 and '✕' not in l   # 큰 숫자 + 한도 셋
 
 
 def test_리셋은_24시간_안이면_N시간_뒤_넘으면_요일_시각(tmp_path):
@@ -112,10 +112,10 @@ def test_리셋이_먼저인_계정을_추천하면_그_이유를_적는다(tmp_
         ('claude:soon', row(38, 1440 + 60, 20, 100, 57)),          # 43%(Fable), 리셋 하루 뒤
     ])
     assert rec == 1
-    # 이유는 묶음 아래 따로 한 줄, 표 줄에는 '▸' 만
+    # 이유는 묶음 아래 따로 한 줄, 표 줄에는 '★' 만('▸' 는 선택 줄 표시)
     assert '  추천 1) soon — 리셋이 가장 먼저라 안 쓰면 버려짐' in out.splitlines()
-    assert line_of(out, 'soon').lstrip().startswith('▸') and '추천' not in line_of(out, 'soon')
-    assert '추천' not in line_of(out, 'roomy') and not line_of(out, 'roomy').lstrip().startswith('▸')
+    assert line_of(out, 'soon').lstrip().startswith('★') and '추천' not in line_of(out, 'soon')
+    assert '추천' not in line_of(out, 'roomy') and not line_of(out, 'roomy').lstrip().startswith('★')
 
 
 def test_리셋이_같으면_가장_많이_남음이_이유(tmp_path):
@@ -133,13 +133,13 @@ def test_쓸_수_있는_계정이_하나면_그렇게_적는다(tmp_path):
     ])
     assert rec == 0 and '  추천 0) alpha — 쓸 수 있는 곳이 여기뿐' in out.splitlines()
     beta = line_of(out, 'beta')
-    assert re.search(r' 0%.* 0✕', beta) and beta.rstrip().endswith('10시간 뒤'), beta
+    assert re.search(r' 0% .*✕ 0%', beta) and beta.rstrip().endswith('10시간 뒤'), beta
 
 
 def test_모델만_소진이면_다른_모델로_쓸_양을_적는다(tmp_path):
     _, out = render(tmp_path, [('claude:alpha', row(63, 900, 0, None, 100)), ('claude:beta', row(10, 3000, 10, 100, 10))])
     a = line_of(out, 'alpha')
-    assert re.search(r' 0%.* 37 .*  0✕', a) and '15시간 뒤 · 다른 모델로는 37%' in a, a
+    assert re.search(r' 0% .* 37% .*✕ 0%', a) and '15시간 뒤 · 다른 모델로는 37%' in a, a
 
 
 # ── 같은 계정 ─────────────────────────────────────────────────────────────
@@ -314,15 +314,19 @@ def test_5시간과_모델이_함께_바닥나면_늦게_풀리는_쪽을_적는
     assert '다른 모델로는' not in b                          # 5시간이 바닥이라 다른 모델로도 못 쓴다
 
 
-def test_세션_미보고는_숫자_옆에_표식을_남기고_codex_는_붙이지_않는다(tmp_path):
+def test_세션_미보고는_5시간_칸에_표식을_남기고_codex_도_같다(tmp_path):
     _, out = render(tmp_path, [
         ('claude:unrep', row(20, 3000)),                     # 주간 20% 사용 · 세션 빈칸 → 80% 는 추정
         ('claude:full', row(20, 3000, 10, 100, 10)),
-        ('codex:cx', row(20, 3000)),                         # codex 는 5시간 한도가 없다(확정) — 표식 없음
+        ('codex:cx', row(20, 3000)),                         # codex 에도 5시간 한도가 있다 — 빈칸은 미보고(추정)
+        ('codex:cxs', row(20, 3000, 30, 100)),               # 조회값이 있으면 막대
     ])
     u = line_of(out, 'unrep')
     assert re.search(r' 80% .*·+ +\?', u) and '미보고' not in u          # 5시간 칸: 점선 + '?'
-    assert '?' not in line_of(out, 'full') and '?' not in line_of(out, 'cx')
+    assert '?' not in line_of(out, 'full')
+    cx = line_of(out, 'cx')
+    assert re.search(r'·+ +\?', cx) and '한도 없음' not in cx, cx
+    assert re.search(r'━+─+  70%', line_of(out, 'cxs')) and '?' not in line_of(out, 'cxs')
     assert out.count('? = 5시간 사용량 미보고') == 1
 
 
@@ -411,11 +415,11 @@ def test_추천_이유_줄은_어느_폭에서도_잘리지_않는다(tmp_path, 
     assert not any('←' in l for l in frame)                  # 표 줄 끝의 '← 추천: …' 는 없다
 
 
-def test_미보고_표식은_추정에만_붙고_한도_없음과_codex_에는_없다(tmp_path):
+def test_미보고_표식은_추정에만_붙고_한도_없음에는_없다(tmp_path):
     _, out = render(tmp_path, FLEET, ids={4: 'acct-x', 5: 'acct-x'})
     assert re.search(r' 40% .*·+ +\?', line_of(out, 'bravo'))          # 세션 빈칸 = 추정: 점선 + '?'
     assert '?' not in line_of(out, 'charlie') and '─ 한도 없음' in line_of(out, 'charlie')   # 5시간 한도 없음 = 확정
-    assert '?' not in line_of(out, 'alpha') and '?' not in line_of(out, 'main')
+    assert '?' not in line_of(out, 'alpha') and re.search(r'·+ +\?', line_of(out, 'main'))   # codex 빈칸 = 미보고
     assert '세션 미보고' not in out and out.count('? = 5시간 사용량 미보고') == 1
     # 점선·'한도 없음'·막대가 같은 칸에 서서 리셋 칸이 같은 열에서 시작한다
     col = lambda l: width(l[:re.search(r'(\d\d:\d\d|\d+시간 뒤)\s*$', l).start()])
@@ -447,13 +451,13 @@ MIXED = [('claude:sample-personal', row(6, 1500, 10, 120, 30)),     # 12자 이�
 def test_같은_계정_표식이_섞여도_막대는_한_칸_띄우고_같은_열에서_시작한다(tmp_path, cols):
     shots, _ = drive(tmp_path, MIXED, ['q'], cols=cols, ids={0: 'acct-y', 4: 'acct-y'})
     frame = last_frame(shots[0])
-    bars = [l for l in frame if re.search(r'\d\) \S', l) and re.search('[█░]', l)]
+    bars = [l for l in frame if re.search(r'\d\) \S', l) and re.search('[━─]', l)]
     assert any('(=4)' in l for l in bars) and any('(=' not in l for l in bars), bars
     assert len(bars) == 4, bars                                   # 4) 는 0) 줄로 합쳐진다
-    starts = {width(l[:re.search('[█░]', l).start()]) for l in bars}
+    starts = {width(l[:re.search('[━─]', l).start()]) for l in bars}
     assert len(starts) == 1, bars                                 # 막대 시작 열이 모두 같다
     for l in bars:
-        assert l[re.search('[█░]', l).start() - 1] == ' ', l      # 이름(과 표식) 뒤 최소 한 칸
+        assert l[re.search('[━─]', l).start() - 1] == ' ', l      # 이름(과 표식) 뒤 최소 한 칸
     assert all(width(l) < cols for l in frame)
 
 
@@ -464,7 +468,7 @@ GRID = [('claude:sample-a', row(38, 4000, 7, 45, 57)),         # Fable 이 막�
         ('claude:sample-c', no_session_row(5, 5000, 6)),        # 5시간 한도 없음(확정)
         ('claude:sample-d', row(63, 540, None, None, 100)),     # Fable 소진 · 5시간 미보고(추정)
         ('codex:cx-a', row(5, 6000)), ('codex:cx-b', row(80, 1000, 92, 30))]
-BAR = re.compile('[█░·─]')
+BAR = re.compile('[━·─]')
 
 
 def cells(line):
@@ -481,20 +485,22 @@ def cells(line):
 def test_막는_한도만_굵게_화살표_안_막는_한도는_흐리게(tmp_path):
     shots, _ = drive(tmp_path, GRID, ['j', 'q'], raw=True)    # j: 추천 줄에서 비켜서 색을 본다
     a = next(l for l in shots[1].split('\n') if 'sample-a' in l)
-    # Fable 43 이 막는다: 굵은 노랑(남은 30 초과는 초록 — 43 은 초록) + ◀. 주간 62·5시간 93 은 흐린 초록.
-    assert '\x1b[1;32m 43◀' in a and '\x1b[2;32m 62 ' in a and '\x1b[2;32m 93 ' in a, repr(a)
+    # Fable 43 이 막는다: 숫자 굵게(남은 30 초과는 초록) + ◀. 주간 62·5시간 93 은 굵지 않은 초록.
+    assert '\x1b[1;32m 43%◀' in a and '\x1b[32m 62% ' in a and '\x1b[32m 93% ' in a, repr(a)
     d = next(l for l in shots[1].split('\n') if 'sample-d' in l)
-    assert '\x1b[1;31m  0✕' in d, repr(d)                     # 소진은 굵은 빨강 ✕
+    assert '\x1b[1;31m✕ 0% ' in d, repr(d)                   # 소진은 굵은 빨강 '✕ 0%'
     plain = ANSI.sub('', shots[0])
     b = next(l for l in plain.split('\n') if 'sample-b' in l)
-    assert re.search(r' 82◀', b) and b.count('◀') == 1
+    assert re.search(r' 82%◀', b) and b.count('◀') == 1
 
 
 def test_색은_남은_양_기준_30_이하_노랑_10_이하_빨강(tmp_path):
     shots, _ = drive(tmp_path, [('claude:sample-a', row(75, 4000, 95, 200, 10)),     # 25 · 5 · 90
                                 ('claude:sample-b', row(5, 300, 18, 200, 0))], ['q'], raw=True)
-    a = next(l for l in shots[0].split('\n') if 'sample-a' in l)          # 선택(반전)은 추천 줄 sample-b
-    assert '\x1b[1;31m  5◀' in a and '\x1b[2;33m 25 ' in a and '\x1b[2;32m 90 ' in a, repr(a)
+    a = next(l for l in shots[0].split('\n') if 'sample-a' in l)          # 선택은 추천 줄 sample-b
+    assert '\x1b[1;31m  5%◀' in a and '\x1b[33m 25% ' in a and '\x1b[32m 90% ' in a, repr(a)
+    # 막대 채움도 같은 색(━), 빈칸은 보이는 회색(90)
+    assert '\x1b[33m━━\x1b[0m\x1b[90m────────' in a and '\x1b[31m━\x1b[0m\x1b[90m─' in a, repr(a)
 
 
 def test_5시간_한도_없음과_미보고를_다르게_그린다(tmp_path):
@@ -511,7 +517,7 @@ def test_5시간이_1시간_안에_풀리면_숫자_뒤에_작게(tmp_path):
     shots, _ = drive(tmp_path, GRID, ['q'])
     frame = last_frame(shots[0])
     a = next(l for l in frame if ') sample-a' in l)
-    assert ' 93  ↻45분' in a and a.rstrip().endswith(':' + a.rstrip()[-2:])   # 리셋 칸은 막는 한도(Fable) 것 하나
+    assert ' 93%  ↻45분' in a and a.rstrip().endswith(':' + a.rstrip()[-2:])   # 리셋 칸은 막는 한도(Fable) 것 하나
     assert '↻' not in next(l for l in frame if ') sample-b' in l)              # 200분 뒤는 표식 없음
 
 
@@ -520,33 +526,113 @@ def test_codex_는_fable_칸이_없고_리셋_칸은_같은_열(tmp_path):
     frame = last_frame(shots[0])
     heads = [l for l in frame if '쓸 수 있음' in l]
     assert len(heads) == 2 and 'Fable' in heads[0] and 'Fable' not in heads[1]
-    assert heads[0].index('리셋(막는 한도)') == heads[1].index('리셋(막는 한도)')
+    col = lambda h: width(h[:h.index('리셋(막는 한도)')])        # 글자 수가 아니라 표시 폭으로(머리글에 한글 '남은 양')
+    assert col(heads[0]) == col(heads[1])
     claude = next(l for l in frame if ') sample-b' in l)
     codex = next(l for l in frame if ') cx-a' in l)
     assert len(cells(claude)) == 3 and len(cells(codex)) == 2, (claude, codex)
     assert cells(codex) == cells(claude)[:2]
-    assert '─ 한도 없음' in codex and '?' not in codex               # codex 5시간 없음 = 확정
+    assert re.search(r'·{10} +\?', codex) and '한도 없음' not in codex   # codex 5시간 빈칸 = 미보고(추정), 확정 아님
+    assert re.search(r'━+─+   8%◀', next(l for l in frame if ') cx-b' in l))   # 조회값이 있으면 막대
 
 
-@pytest.mark.parametrize('cols,barw', [(120, 9), (80, 5), (40, 0)])
-def test_폭에_따라_막대_9칸_5칸_숫자만(tmp_path, cols, barw):
+@pytest.mark.parametrize('cols,barw', [(120, 10), (80, 6), (40, 0)])
+def test_폭에_따라_막대_10칸_6칸_숫자만(tmp_path, cols, barw):
     accts = GRID + [('claude:sample-e', no_session_row(5, 5000, 6))]   # sample-c 와 같은 계정 → 'sample-c (=6)'
     shots, _ = drive(tmp_path, accts, ['q'], cols=cols, ids={2: 'acct-q', 6: 'acct-q'})
     frame = last_frame(shots[0])
-    assert any(re.search(r'\) samp\S* \(=6\) ', l) for l in frame)       # 40열은 이름이 줄어도 표식과 한 칸은 남는다
+    assert any(re.search(r'\) s\S* \(=6\) ', l) for l in frame), frame   # 40열은 이름이 줄어도 표식과 한 칸은 남는다
+    # 40열은 이름이 'sample…' 로 잘려 번호로 찾는다(a=0 b=1 c=2 d=3)
+    row_ = lambda n, i: next(l for l in frame if f') {n}' in l or (cols == 40 and f' {i}) ' in l))
     # 덧말은 통째로이거나 없다 — '· 다른 모델로…' 처럼 반쯤 잘리지 않는다
-    d = next(l for l in frame if ') sample-d' in l)
-    assert ('다른 모델로는 37%' in d) == (cols == 120) and '…' not in d, d
+    d = row_('sample-d', 3)
+    assert ('다른 모델로는 37%' in d) == (cols == 120) and not re.search(r'· [^·]*…', d), d
     assert all(width(l) < cols for l in frame), [l for l in frame if width(l) >= cols]
-    b = next(l for l in frame if ') sample-b' in l)
-    runs = re.findall('[█░]+', b)
+    b = row_('sample-b', 1)
+    runs = re.findall('[━─]+', b)
     if barw:
         assert runs and all(len(x) == barw for x in runs), b
-        starts = {tuple(cells(l)) for l in frame if re.match(r'\s+[▸ ] *\d\) sample-[abc]', l)}
+        starts = {tuple(cells(l)) for l in frame if re.match(r'[▸ ] [★ ] *\d\) sample-[abc]', l)}
         assert len(starts) == 1, starts                           # 모든 줄의 막대가 같은 열
     else:
-        assert not runs and re.search(r' 82◀', b), b             # 40열: 막대 없이 숫자만
+        assert not runs and re.search(r' 82◀', b), b              # 40열: 막대 없이 숫자만('%' 도 뺀다)
+        # 리셋 칸은 40열에서도 남는다 — 이름을 먼저 줄인다(2026-12-02 리뷰)
+        for n, i in (('sample-a', 0), ('sample-b', 1), ('sample-c', 2), ('sample-d', 3)):
+            assert re.search(r'(\d\d:\d\d|뒤)$', row_(n, i).rstrip()), row_(n, i)
     if cols == 80:
         h = next(l for l in frame if l.startswith(' Claude'))
         assert h.rstrip().endswith('리셋') and '…' not in h, h            # 자리가 없으면 '리셋(막는 한도)' 대신 '리셋'
-        assert all(re.search(r'(\d\d:\d\d|뒤)$', l.rstrip()) for l in frame if re.match(r'\s+[▸ ] *\d\) sample-[abc]', l))
+        assert all(re.search(r'(\d\d:\d\d|뒤)$', l.rstrip()) for l in frame if re.match(r'[▸ ] [★ ] *\d\) sample-[abc]', l))
+
+
+# ── 가는 선 막대 · 선택 줄 · 범례 (2026-12-02 사용자: 실제 터미널에서 막대가 색 덩어리로 보였다) ─────
+
+def test_막대는_가는_선이고_숫자에_퍼센트가_붙는다(tmp_path):
+    shots, _ = drive(tmp_path, GRID, ['q'])
+    frame = last_frame(shots[0])
+    a = next(l for l in frame if ') sample-a' in l)
+    assert '█' not in shots[0] and '░' not in shots[0]                 # 굵은 블록은 줄끼리 붙어 판처럼 보였다
+    assert re.search(r'━{6}─{4}  62% ', a) and re.search(r'━{4}─{6}  43%◀', a), a   # 막대 + 숫자가 한 묶음
+    d = next(l for l in frame if ') sample-d' in l)
+    assert re.search(r'─{10} ✕ 0% ', d), d                              # 소진: 빈 막대 + '✕ 0%'
+    head = next(l for l in frame if l.startswith(' Claude'))
+    assert '주간 남은 양' in head and '5시간 남은 양' in head and 'Fable 남은 양' in head, head
+
+
+def test_선택_줄은_반전_없이_화살표와_굵은_밑줄_이름(tmp_path):
+    shots, _ = drive(tmp_path, GRID, ['j', 'q'], raw=True)
+    for shot in shots[:2]:
+        assert '\x1b[7m' not in shot and ';7m' not in shot                 # 반전 배경 없음
+    first = next(l for l in shots[0].split('\n') if 'sample-b' in l)     # 처음엔 추천 줄이 선택
+    assert first.split('\x1b[2K')[-1].startswith('\x1b[1;32m▸ '), repr(first)
+    assert '\x1b[1;32;1;4msample-b' in first, repr(first)              # 이름 굵게 + 밑줄
+    assert '\x1b[32m━' in first and '\x1b[90m─' in first, repr(first)   # 선택 줄에도 막대 색이 그대로
+    moved = next(l for l in shots[1].split('\n') if 'sample-c' in l)     # j: 다음 줄로
+    assert '▸ ' in ANSI.sub('', moved) and '\x1b[1;4msample-c' in moved, repr(moved)
+    plain = ANSI.sub('', shots[1])
+    b = [x for l in plain.split('\n') for x in l.split('\r') if re.match(r'[▸ ] [★ ] +\d\) sample-b', x)][-1]
+    assert b.startswith('  ★ ') and '▸' not in b, b                      # 추천 표시(★)는 남고 선택(▸)은 옮겨 갔다
+
+
+@pytest.mark.parametrize('cols', [120, 80, 40])
+def test_맨_위_범례는_폭이_되면_한_줄_통째로(tmp_path, cols):
+    shots, _ = drive(tmp_path, GRID, ['q'], cols=cols)
+    frame = last_frame(shots[0])
+    legend = [l for l in frame if '━ 남은 양' in l]
+    if cols >= 80:
+        assert legend and legend[0] == frame[0], frame[:2]
+        assert legend[0].strip() == '━ 남은 양 · ◀ 지금 막는 한도 · ✕ 소진 · ? 미보고 · ★ 추천'
+    else:
+        assert not legend and frame[0].startswith(' Claude')               # 들어가지 않으면 반쯤 자르지 않고 뺀다
+    assert all(width(l) < cols for l in frame)
+
+
+def test_tty_가_아니면_색_없이_같은_모양(tmp_path):
+    _, out = render(tmp_path, GRID)
+    assert '\x1b[' not in out
+    assert out.splitlines()[0].strip().startswith('━ 남은 양')
+    a = line_of(out, 'sample-a')
+    assert re.search(r'━+─+  62% ', a) and '43%◀' in a, a
+    # 미보고가 없으면 범례에서 '? 미보고' 도 빠진다
+    _, out = render(tmp_path, [('claude:alpha', row(20, 1500, 10, 120, 30))])
+    assert '━ 남은 양' in out and '? 미보고' not in out
+
+
+@pytest.mark.parametrize('cols', [40, 80])
+def test_긴_한글_이름도_리셋_칸은_남는다(tmp_path, cols):
+    accts = [('claude:아주아주긴한글프로필이름하나', row(10, 3000, 10, 100, 10)), ('claude:beta', row(5, 900, 5, 100, 5)),
+             ('codex:긴한글코덱스프로필이름', row(20, 3000, 10, 100))]
+    shots, _ = drive(tmp_path, accts, ['q'], cols=cols)
+    frame = last_frame(shots[0])
+    rows_ = [l for l in frame if re.match(r'[▸ ] [★ ✕] +\d\) ', l)]
+    assert len(rows_) == 3 and all(re.search(r'(\d\d:\d\d|뒤)$', l.rstrip()) for l in rows_), rows_
+    assert all(width(l) < cols for l in frame)
+    if cols == 80:
+        assert all(re.search('━', l) for l in rows_), rows_              # 긴 이름 하나 때문에 막대를 잃지 않는다
+
+
+def test_주간_소진은_흐린_줄에서도_굵은_빨강(tmp_path):
+    shots, _ = drive(tmp_path, [('claude:sample-a', row(100, 600, 10, 100, 10)),       # 주간 소진(흐린 줄)
+                                ('claude:sample-b', row(5, 300, 18, 200, 0))], ['q'], raw=True)
+    a = next(l for l in shots[0].split('\n') if 'sample-a' in l)
+    assert '\x1b[1;31m✕ 0% ' in a and re.search('\x1b\\[1;31m +0%', a), repr(a)    # 칸의 '✕ 0%' 와 큰 숫자 모두

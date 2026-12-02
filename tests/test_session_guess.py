@@ -82,10 +82,11 @@ def test_nologin_fail_줄은_그대로(tmp_path, view):
     assert '조회 실패' in line(out, 'beta') and '%' not in line(out, 'beta')
 
 
-def test_codex_줄은_세션이_없어도_추정으로_꾸미지_않는다(tmp_path):
-    for view in ('graph', 'table'):
-        out, _ = render(tmp_path, [('codex:alpha', row(40, 3000, None, None))], view)
-        assert '추정' not in out
+def test_codex_줄도_세션이_비면_추정이다(tmp_path):
+    # codex 에도 5시간 한도가 있다(2026-12-02 리뷰) — 빈칸은 '한도 없음'(확정)이 아니라 미보고(추정)
+    # 표(table)에는 5시간 칸이 있어 '추정'으로 보인다. 그래프(graph)의 codex 줄은 주간 막대만 그린다(5시간 칸 없음).
+    out, _ = render(tmp_path, [('codex:alpha', row(40, 3000, None, None))], 'table')
+    assert '추정' in out
 
 
 def render_tty(tmp_path, accounts, view, lang, cols, rows=60):

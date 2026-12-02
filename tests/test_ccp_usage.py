@@ -307,7 +307,7 @@ def test_renderer_shows_session_unreported_not_new_window(tmp_path):
     # 5시간 칸은 점선 + '?' = 모른 채 낸 추정(맨 아래 '? = 5시간 사용량 미보고' 한 줄이 뜻을 적는다). 막는 것은 Fable(◀).
     import re
     line = next(l for l in result.stdout.splitlines() if 'test' in l)
-    assert re.search(r' 38% .* 66 .*·+ +\? .* 38◀', line) and '? = 5시간 사용량 미보고' in result.stdout, line
+    assert re.search(r' 38% .* 66% .*·+ +\? .* 38%◀', line) and '? = 5시간 사용량 미보고' in result.stdout, line
     assert line.count('◀') == 1 and '새 창' not in result.stdout and '조회 실패' not in result.stdout
 
 

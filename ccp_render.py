@@ -58,7 +58,8 @@ for i,nm in enumerate(names):
                      # 아래 그룹·추천 판단과 저장된 TSV 는 그대로다(쓰는 계정에도 API 가 세션을 안 준 적이 있어 확정 0 이 아니다).
                      # ns = 빈칸 중에서도 API 가 세션 한도 항목 자체를 주지 않는 계정으로 확정된 줄('5시간 한도 없음').
                      #      추정(0%)으로 꾸미지 않고 숫자 자리에 '-' 를 둔다. 판단은 sg 와 같이 빈칸 그대로(제한 없음).
-                     sg=(tools[i]=='claude' and p[6] in ('ok','stale') and gi(p[2]) is None and not no_session(p)),
+                     # codex 에도 5시간 한도가 있다 — 조회값이 없으면 '한도 없음'(확정)이 아니라 미보고(추정)다(2026-12-02 리뷰).
+                     sg=(p[6] in ('ok','stale') and gi(p[2]) is None and (tools[i]!='claude' or not no_session(p))),
                      ns=(tools[i]=='claude' and p[6] in ('ok','stale') and no_session(p)),
                      tl=nm if tools[i]=='claude' else 'cx·'+nm))
 
@@ -591,8 +592,8 @@ def free_minutes(r):
     # 못 쓰는 계정이 다시 쓸 수 있게 되는 데 남은 분(추천 없음 안내에도 쓴다)
     return freed_at(r,used_up(r) or [r['bk'] or 'w'])[0]
 def sess_unreported(r):
-    # 5시간 사용량을 모른 채 낸 숫자 = sg(빈칸·추정). '5시간 한도 없음'(ns, API 가 세션 항목을 안 주는 계정으로 확정)과
-    # codex(주간만 있음)는 확정이라 표식을 붙이지 않는다 — 9df3e1b 의 추정/확정 구분을 기본 화면에서도 지킨다.
+    # 5시간 사용량을 모른 채 낸 숫자 = sg(빈칸·추정, claude·codex 모두). '5시간 한도 없음'(ns, API 가 세션 항목을 안 주는
+    # claude 계정으로 확정)만 표식을 붙이지 않는다 — 9df3e1b 의 추정/확정 구분을 기본 화면에서도 지킨다.
     return bool(r.get('sg'))
 
 def simple_parts(r):
@@ -628,9 +629,12 @@ def alias_tag(r):
     if not r['aliases']: return ''
     return ' (='+','.join(str(a['i']) if numbered else a['name'] for a in r['aliases'])+')'
 # ── 기본 화면 표 (2026-12-02 사용자: '그래프로도 잘 보이게, Fable·5시간 사용량도 같이') ─────────────
-#  ▸ 5) alpha        43%   ██████░░░  62    █████████  93    ████░░░░░  43◀  목 17:00
+#  ▸ ★ 5) alpha        43%  ━━━━━━────  62%   ━━━━━━━━━─  93%   ━━━━──────  43%◀  목 17:00
 # 큰 숫자 = 쓸 수 있는 양(한도 중 가장 적게 남은 것). 막대·숫자는 남은 양, 색은 남은 양 기준(30 이하 노랑 · 10 이하 빨강).
-# 막는 한도는 굵게 + ◀, 소진은 ✕, 안 막는 한도는 흐리게. 리셋 칸은 막는 한도의 것 하나만 — 5시간 창이 1시간 안에
+# 막대는 가는 선(채움 ━ · 빈칸 ─) — 굵은 블록 █░ 은 줄끼리 붙어 큰 색 덩어리로 보였고 ░ 빈칸은 어두운 테마에서
+# 거의 안 보였다(2026-12-02 실제 화면). 빈칸은 흐린 회색(GREY)이지만 보이게 '2'(dim) 대신 밝은 검정(90).
+# 막는 한도는 숫자 굵게 + ◀, 소진은 빨강 '✕ 0%'.
+# 선택 줄은 반전 배경 대신 맨 앞 '▸' + 이름 굵게·밑줄 — 반전하면 막대 색이 사라져 회색 덩어리가 됐다. 추천은 ★. 리셋 칸은 막는 한도의 것 하나만 — 5시간 창이 1시간 안에
 # 풀리면 그 숫자 뒤에 '↻23분'(막는 한도가 아니어도). codex 는 모델 한도가 없어 Fable 칸이 비어 있다.
 LIMS={'claude':('w','s','m'),'codex':('w','s')}
 def tool_lims(r): return LIMS.get(r['tool'],('w','s'))
@@ -642,72 +646,87 @@ def scol(rem):
     if rem<=30: return '33'
     return '32'
 def bold(c): return c if c.startswith('1;') or c=='1' else '1;'+c
+GREY='90'        # 빈칸·범례: 흐리지만 어두운 테마에서도 보이는 회색
 def sess_soon(r):
     m=r['sm']
     if r['s'] is None or m is None or not (0<m<=60): return ''
     return t('sv_sess_soon',m=m)
 def lim_head(k,room):
     full=lim_label(k)
-    if dw(full)<=room: return full
+    for c in (t('sv_col_left',k=full),t('sv_col_left_short',k=full),full):
+        if dw(c)<=room: return c
     short={'w':t('lim_weekly_short'),'s':t('lim_session_short'),'m':mlabel[:1]}[k]
     return cut(short,room)
 
 def simple_plan(vis):
-    # 넓으면 막대 9칸, 80열 안팎은 5칸, 그래도 안 들어가면 막대 없이 숫자만. 머리글은 칸보다 길면 짧은 이름(주·5h·F).
+    # 넓으면 막대 10칸, 80열 안팎은 6칸, 그래도 안 들어가면 막대 없이 숫자만. 머리글은 칸보다 길면 짧은 이름(주·5h·F).
     lims=('w','s','m') if any(r['tool']=='claude' for r in vis) else ('w','s')
     head=2+2+NUMW
     namew=max([NAMEW]+[dw(r['name']+alias_tag(r))+1 for r in vis])   # 표식까지 넣고 한 칸 띄운다(막대와 붙지 않게)
     parts=[simple_parts(r) for r in vis]
-    # 리셋 칸(resw)과 덧말('· 다른 모델로는 37%')까지(fullw)의 자리. 막대 폭 단계(9 → 5 → 0)는 리셋 칸만 보고 정하고,
+    # 리셋 칸(resw)과 덧말('· 다른 모델로는 37%')까지(fullw)의 자리. 막대 폭 단계(10 → 6 → 0)는 리셋 칸만 보고 정하고,
     # 같은 단계 안에서는 덧말까지 들어가는 배치(큰 머리글·간격·↻ 태그를 줄인 것)를 먼저 고른다.
     resw=min(10,max([dw(p[1]) for p in parts if p[0] is not None]+[0]))
     fullw=min(26,max([dw(p[1]+''.join(' · '+x for x,_ in p[2])) for p in parts if p[0] is not None]+[0]))
     tagw=max([dw(sess_soon(r)) for r in vis if 's' in tool_lims(r)]+[0])   # '↻23분' 자리(5시간 칸)
-    # (막대, 큰 머리글, 간격, ↻ 태그)
-    plans=[(9,True,2,1),(9,False,2,1),(5,True,2,1),(5,False,2,1),(5,False,1,1),(5,False,1,0),(0,False,1,0)]
-    def shape(barw,bigfull,gap,tags):
-        bigw=dw(t('sv_col_usable')) if bigfull else 4
-        cw={k:(barw+1 if barw else 0)+3+1+((tagw+1) if (k=='s' and tagw and tags) else 0) for k in lims}
-        return bigw,cw,head+namew+bigw+gap+sum(cw[k]+gap for k in lims)
+    # (막대, 큰 숫자 머리글 full/short/None(큰 숫자 칸 없음), 간격, ↻ 태그, 한도 칸 숫자에 '%')
+    plans=[(10,'full',2,1,1),(10,'full',1,1,1),(10,'short',2,1,1),(6,'full',2,1,1),(6,'short',2,1,1),(6,'short',1,1,1),
+           (6,'short',1,0,1),(0,'short',1,0,1),(0,'short',1,0,0),(0,None,1,0,0)]
+    def shape(barw,big,gap,tags,pct,nw=None):
+        bigw={'full':dw(t('sv_col_usable')),'short':4,None:0}[big]
+        cw={k:(barw+1 if barw else 0)+(4 if pct else 3)+1+((tagw+1) if (k=='s' and tagw and tags) else 0) for k in lims}
+        return bigw,cw,head+(namew if nw is None else nw)+(bigw+gap if bigw else 0)+sum(cw[k]+gap for k in lims)
+    # 리셋 칸은 늘 남긴다(2026-12-02 리뷰: 좁은 폭에서 이름을 줄일 때 리셋 칸을 예약하지 않아 통째로 사라졌다).
+    # 이름 칸을 먼저 줄인다 — 막대 단계에서는 NAMEW 까지(긴 이름 하나 때문에 막대를 잃지 않게), 숫자만 단계에서는 4 까지.
+    # 숫자만 단계에서도 모자라면 한도 칸의 '%' 를, 그다음 큰 숫자 칸(◀ 칸의 숫자와 같다)을 뺀다.
     pick=None
-    for bw in (9,5,0):
+    for bw in (10,6,0):
         tier=[p for p in plans if p[0]==bw]
-        pick=next((p for p in tier if shape(*p)[2]+fullw<=COLS-1),None) or next((p for p in tier if shape(*p)[2]+resw<=COLS-1),None)
+        minnw=min(namew,NAMEW+1) if bw else min(namew,4)
+        pick=(next((p for p in tier if shape(*p)[2]+fullw<=COLS-1),None)
+              or next((p for p in tier if shape(*p)[2]+resw<=COLS-1),None)
+              or next((p for p in tier if shape(*p,nw=minnw)[2]+resw<=COLS-1),None))
         if pick: break
-    barw,bigfull,gap,tags=pick or plans[-1]
-    bigw,cw,fixed=shape(barw,bigfull,gap,tags)
-    if fixed>COLS-1: namew=max(6,namew-(fixed-(COLS-1)))     # 아주 좁으면 이름을 줄인다
-    return dict(lims=lims,head=head,namew=namew,barw=barw,bigw=bigw,gap=gap,cw=cw,tags=bool(tagw and tags),
-                bigtitle=t('sv_col_usable') if bigfull else t('sv_col_usable_short'))
+    pick=pick or plans[-1]
+    over=shape(*pick)[2]+resw-(COLS-1)
+    if over>0: namew=max(minnw,namew-over)
+    barw,big,gap,tags,pct=pick
+    bigw,cw,fixed=shape(*pick)
+    return dict(lims=lims,head=head,namew=namew,barw=barw,bigw=bigw,gap=gap,cw=cw,tags=bool(tagw and tags),pct=bool(pct),
+                bigtitle=t('sv_col_usable') if big=='full' else t('sv_col_usable_short'))
 
 def lim_cell(r,k,P,dim):
-    # 한 칸 = 막대 + 숫자(3) + 표식(◀/✕) [+ ↻ 태그] + 간격 — [(글, 색)]
+    # 한 칸 = 가는 선 막대 + 숫자 '61%'(4) + 표식(◀/공백) [+ ↻ 태그] + 간격 — [(글, 색)]
     w=P['cw'][k]; bw=P['barw']; g=' '*P['gap']
     if k not in tool_lims(r): return [(' '*w+g,'')]
     u=lim_used(r,k)
     if u is None:
         if k=='s' and sess_unreported(r):        # 추정: 막대 자리 점선 + '?'
-            return [(pad(('·'*bw+' ' if bw else '')+rpad('?',3),w)+g,'2')]
-        # 확정(5시간 한도 없음 · codex 5시간 · 모델 미보고): 칸에 맞는 첫 문구
+            return [(pad(('·'*bw+' ' if bw else '')+rpad('?',4 if P['pct'] else 3),w)+g,GREY)]
+        # 확정(5시간 한도 없음 · 모델 미보고): 칸에 맞는 첫 문구
         cands=(['─ '+t('sess_none_short'),'─ '+t('sess_none_tiny')] if k=='s' else [])+['─']
         txt=next((c for c in cands if dw(c)<=w-1),'─')
-        return [(pad(txt,w)+g,'2')]
+        return [(pad(txt,w)+g,GREY)]
     rem=max(0,100-u)
     binds=(k==r['bk'])
-    mark='✕' if rem<=0 else ('◀' if binds else ' ')
     col=scol(rem)
-    if dim: fc=nc='2'
-    elif binds or rem<=0: fc=col; nc=bold(col)
-    else: fc=nc='2;'+col                        # 안 막는 한도는 흐리게
+    # 소진은 늘 굵은 빨강 — 흐린 줄(주간 소진 등)에서도(2026-12-02 리뷰: dim 이 앞서 '✕' 가 흐림만 됐다)
+    if rem<=0: fc=nc='1;31'
+    elif dim: fc=nc='2'
+    elif binds: fc=col; nc=bold(col)
+    else: fc=nc=col
+    # 소진은 '✕ 0%', 막는 한도는 '43%◀', 나머지는 '62% '
+    if P['pct']: num=('✕ 0%' if rem<=0 else rpad(f'{rem}%',4))+('◀' if (binds and rem>0) else ' ')
+    else:        num=(' ✕0' if rem<=0 else rpad(str(rem),3))+('◀' if (binds and rem>0) else ' ')   # 아주 좁을 때
     segs=[]
     if bw:
         f=max(0,min(bw,int(round(rem/100*bw))))
         if rem>0 and f==0: f=1
-        segs+=([('█'*f,fc)] if f else [])+[('░'*(bw-f)+' ','2')]
-    segs.append((rpad(str(rem),3)+mark,nc))
-    used=(bw+1 if bw else 0)+4
+        segs+=([('━'*f,fc)] if f else [])+[('─'*(bw-f)+' ',GREY if not dim else '2')]
+    segs.append((num,nc))
+    used=(bw+1 if bw else 0)+(5 if P['pct'] else 4)
     tag=sess_soon(r) if (k=='s' and P['tags']) else ''
-    if tag: segs.append((' '+tag,'2')); used+=1+dw(tag)
+    if tag: segs.append((' '+tag,GREY)); used+=1+dw(tag)
     segs.append((' '*max(0,w-used)+g,''))
     return segs
 
@@ -716,14 +735,18 @@ def simple_row(r,hl,P):
     pct,rs,more=simple_parts(r)
     numc=(f'{r["i"]})'.rjust(NUMW-1)+' ') if numbered else ''
     tag=alias_tag(r)
-    namec=pad(cut(r['name'],max(1,P['namew']-1-dw(tag)))+tag,P['namew'])
+    nm=cut(r['name'],max(1,P['namew']-1-dw(tag)))
+    # 선택 줄: 맨 앞 '▸' + 이름 굵게·밑줄(반전 배경은 막대 색을 지운다). 추천은 ★.
+    lead=[('▸ ' if hl else '  ',bold(base) if hl else base)]
+    namesegs=[(nm,(base+';' if base else '')+'1;4' if hl else base),(pad(tag,P['namew']-dw(nm)),base)]
     tail=simple_tail(r)
     if pct is None:
         # 조회 못 한 계정은 막대 없이 한 줄: ✕ 번호) 이름 · 이유
-        segs=[('  ✕ '+numc+namec,base),(rs,base)]
+        segs=lead+[('✕ '+numc,base)]+namesegs+[(rs,base)]
     else:
-        segs=[('  '+('▸ ' if is_rec else '  ')+numc+namec,base),
-              (rpad(f'{pct}%',P['bigw'])+' '*P['gap'],base if dim else bold(scol(pct)))]
+        segs=lead+[(('★ ' if is_rec else '  ')+numc,base)]+namesegs
+        if P['bigw']:
+            segs.append((rpad(f'{pct}%',P['bigw'])+' '*P['gap'],'1;31' if pct<=0 else (base if dim else bold(scol(pct)))))
         for k in P['lims']: segs+=lim_cell(r,k,P,dim)
         segs.append((rs,base))
         # 덧말('다른 모델로는 37%')은 통째로 들어갈 때만 — 반쯤 잘린 '· 다른 모델로…' 는 읽히지 않는다
@@ -735,19 +758,27 @@ def simple_row(r,hl,P):
         if txt!=stale_note(r) and sum(vw(x) for x,_ in segs)+2+dw(txt)>COLS-1: continue
         segs.append(('  '+txt,base if (dim and c!='1;32') else c))
     full=sum(vw(x) for x,_ in segs)
-    return finish(segs,hl),(full>COLS-1 and bool(stale_note(r)))
+    return finish(segs,False),(full>COLS-1 and bool(stale_note(r)))
 
 def simple_head(tool,P):
     name=TOOLNAME.get(tool,tool)
     g=' '*P['gap']
-    segs=[(pad(cut(' '+name,P['head']+P['namew']),P['head']+P['namew']),'1;36'),
-          (rpad(cut(P['bigtitle'],P['bigw']),P['bigw'])+g,'2')]
+    segs=[(pad(cut(' '+name,P['head']+P['namew']),P['head']+P['namew']),'1;36')]
+    if P['bigw']: segs.append((rpad(cut(P['bigtitle'],P['bigw']),P['bigw'])+g,'2'))
     for k in P['lims']:
-        lab=lim_head(k,P['cw'][k]) if k in LIMS.get(tool,('w','s')) else ''
+        lab=lim_head(k,P['cw'][k]-1) if k in LIMS.get(tool,('w','s')) else ''
         segs.append((pad(lab,P['cw'][k])+g,'2'))
     room=COLS-1-sum(vw(x) for x,_ in segs)
     segs.append((t('sv_col_reset') if dw(t('sv_col_reset'))<=room else t('sv_col_reset_short'),'2'))
     return finish(segs,False)
+
+def legend_line(vis):
+    # 맨 위 범례 한 줄 — 통째로 들어갈 때만(반쯤 잘린 범례는 읽히지 않는다). 없으면 빈 줄.
+    parts=[t('sv_lg_left'),t('sv_lg_binds'),t('sv_lg_out')]
+    if any(sess_unreported(r) and r['st'] in ('ok','stale') for r in vis): parts.append(t('sv_lg_unrep'))
+    if any(r['is_rec'] for r in vis): parts.append(t('sv_lg_rec'))
+    txt='  '+' · '.join(parts)
+    return C(txt,GREY) if dw(txt)<=COLS-1 else ''
 
 def build_simple(hl_idx):
     hr=rows[hl_idx] if hl_idx is not None else None
@@ -755,7 +786,7 @@ def build_simple(hl_idx):
     vis=[r for r in rows if r['alias_of'] is None]
     P=simple_plan(vis)
     unrep=any(sess_unreported(r) and r['st'] in ('ok','stale') for r in vis)
-    lines=['']; notes=[]; curtool=None
+    lines=[legend_line(vis)]; notes=[]; curtool=None
     for r in vis:
         if r['tool']!=curtool:
             if curtool is not None: lines+=rec_lines(curtool)

@@ -63,7 +63,8 @@ def test_눈금을_끄면_막대만():
 
 
 def test_눈금은_리셋_직전이면_오른쪽_끝():
-    p = json.loads(PAYLOAD); p["rate_limits"]["seven_day"]["resets_at"] = NOW + 60
+    # 리셋 시각은 이 시험이 도는 '지금' 기준 — 모듈 NOW 는 수집 시점이라 전체 실행이 60초를 넘으면 리셋이 지나 버렸다
+    p = json.loads(PAYLOAD); p["rate_limits"]["seven_day"]["resets_at"] = time.time() + 60
     out = plain(run("segments = weekly\n", json.dumps(p)))
     assert out == "주 ██░░░┃ 38%"
 
