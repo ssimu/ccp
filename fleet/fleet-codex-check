@@ -26,14 +26,21 @@ sys.path.insert(0, os.path.dirname(HERE))
 HC = os.path.expanduser("~/.local/bin/hc")
 
 
-def judge(profiles):
-    """profiles: [{"profile","ws","ok"}] → 경고 문장 목록(시험 대상)."""
+CHATGPT_APP = "/Applications/ChatGPT.app"
+
+
+def judge(profiles, app_owns_default=False):
+    """profiles: [{"profile","ws","ok"}] → 경고 문장 목록(시험 대상).
+    app_owns_default: 이 Mac 에 ChatGPT 앱이 있으면 앱(내장 Codex)이 ~/.codex 를 자기 계정으로 덮어쓴다(2026-11-18).
+    그러면 'default' 의 워크스페이스는 앱 계정일 뿐이라 겹침 판정에서 뺀다 — 고칠 수 없는 경보가 하루 4번 갔다(11-29)."""
     warn = []
     for p in profiles:
         if not p.get("ok"):
             warn.append(f"Codex {p['profile']}: 로그인 확인 안 됨(다시 로그인 필요할 수 있음)")
     by_ws = {}
     for p in profiles:
+        if app_owns_default and p["profile"] == "default":
+            continue
         if p.get("ws"):
             by_ws.setdefault(p["ws"], []).append(p["profile"])
     for names in by_ws.values():
@@ -72,7 +79,7 @@ def local():
         account, _ = ccp_codex._rpc(d)
         rows.append({"profile": name, "ws": workspace_hash(os.path.join(d, "auth.json")),
                      "plan": (account or {}).get("planType"), "ok": bool(account)})
-    return {"host": socket.gethostname().split(".")[0], "profiles": rows, "warn": judge(rows)}
+    return {"host": socket.gethostname().split(".")[0], "profiles": rows, "warn": judge(rows, os.path.isdir(CHATGPT_APP))}
 
 
 def remote_command():

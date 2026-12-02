@@ -6,4 +6,11 @@
 [ -f "$HOME/.hermes/fleet.env" ] && . "$HOME/.hermes/fleet.env"
 GW="${FLEET_GATEWAY:?set FLEET_GATEWAY=user@host in ~/.hermes/fleet.env}"
 q=""; for a in "$@"; do q+=" $(printf '%q' "$a")"; done
+if [ "$1" = dispatch ]; then   # Telegram 에서 맡긴 작업 id 를 적어 둔다 → 완료 알림은 이것만(fleet_jobs_filter.py)
+  out=$(ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new "$GW" "PATH=\$HOME/.local/bin:\$PATH fleet-jobs$q"); rc=$?
+  printf '%s\n' "$out"
+  mkdir -p "$HOME/.hermes/state"
+  printf '%s\n' "$out" | grep -oE 'j[0-9]{6}-[0-9]{6}' | head -1 >> "$HOME/.hermes/state/tg_jobs.txt"
+  exit $rc
+fi
 exec ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new "$GW" "PATH=\$HOME/.local/bin:\$PATH fleet-jobs$q"

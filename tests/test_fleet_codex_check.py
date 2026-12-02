@@ -91,3 +91,9 @@ def _run_remote_command(mod, tmp_path, script_name, dev_dir):
 def test_mac_with_ccp_but_no_developer_tools_is_skipped_without_calling_python3(tmp_path):
     out, called = _run_remote_command(cc, tmp_path, "fleet-codex-check", None)
     assert out == '{"skip": true}' and not called
+
+
+def test_default_ignored_when_chatgpt_app_owns_it():
+    rows = [{"profile": "default", "ws": "aaaa", "ok": True}, {"profile": "bmc2", "ws": "aaaa", "ok": True}]
+    assert cc.judge(rows, app_owns_default=True) == []
+    assert cc.judge(rows) != []
