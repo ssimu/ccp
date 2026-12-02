@@ -10,11 +10,11 @@ When one account hits its quota you move to another, and **conversation history,
 One screen shows how much each account has left. Codex CLI accounts appear in the same menu.
 
 ```
-  ━ left · ◀ limiting now · ✕ used up · ★ pick
+  ━ left · ◀ limiting now · ✕ used up · ★ pick · ┃ time elapsed in the reset window (right end = resets soon)
  Claude               usable  weekly left       5h left                Fable left        reset (limiting)
-▸ ★  1) team             43%  ━━━━━━────  62%   ━━━━━━━━━─  93%  ↻45m  ━━━━──────  43%◀  Fr 02:17
-     0) default          85%  ━━━━━━━━──  85%◀  ━━━━━━━━━─  90%        ━━━━━━━━━━  95%   Su 20:57
-     2) personal          0%  ━━━━━━━━──  80%   ────────── ✕ 0%        ━━━━━━━───  70%   in 2h
+▸ ★  1) team             43%  ━━━━━━──┃─  62%   ━━━━━━━━┃─  93%  ↻45m  ━━━━────┃─  43%◀  Fr 02:29
+     0) default          85%  ━━━━┃━━━──  85%◀  ━━━┃━━━━━─  90%        ━━━━┃━━━━━  95%   Su 21:09
+     2) personal          0%  ━━━━━┃━━──  80%   ──────┃─── ✕ 0%        ━━━━━┃━───  70%   ↻2h
   pick 1) team — resets first — unused quota is lost
   Enter = 1) team · d details (bar per limit) · t reset calendar · ↑↓ move · a add · e edit · x delete · q close
 ```
@@ -69,7 +69,7 @@ It also includes conversations from other worktrees of the same repository (Orca
 Bringing over is a copy (Claude Code's `--fork-session`): the original is untouched, nothing tangles even if it is still open on the other account, and everything since the last compaction comes along.
 Turn the list off with `CCP_PICK_SESSION=0` in `~/.config/ccp/config.zsh`; `CCP_PICK_N=12` changes how many are shown.
 
-The big number is the **tightest** of the weekly, 5-hour and Fable limits (what you can actually use now); next to it a thin-line bar (`━` left · `─` used) and a `61%` figure per limit show what each has **left**. Colours follow what is left (yellow at 30% or less, red at 10% or less); the binding limit's figure is bold with `◀`, a used-up one is red `✕ 0%`. The top line is a legend for these marks; the selected row gets a leading `▸` and a bold underlined name, the pick gets `★`. The last column is when the binding limit refills (`in Nh` within 24 hours, `weekday HH:MM` beyond), and a 5-hour window that frees within the hour gets `↻45m` after its number. Narrow terminals get 6-cell bars, very narrow ones numbers only (the reset column always stays; names shrink first). The pick favours remaining ÷ hours-to-reset, so an account that resets sooner can beat one with more left; the pick line then says why.
+The big number is the **tightest** of the weekly, 5-hour and Fable limits (what you can actually use now); next to it a thin-line bar (`━` left · `─` used) and a `61%` figure per limit show what each has **left**. Colours follow what is left (yellow at 30% or less, red at 10% or less); the binding limit's figure is bold with `◀`, a used-up one is red `✕ 0%`. The top line is a legend for these marks; the selected row gets a leading `▸` and a bold underlined name, the pick gets `★`. The cyan tick `┃` on each bar is how much of that limit's reset window (7 days / 5 hours) has passed: it moves left to right and reaches the right end just before the reset (no tick on estimated values after a missed reset). The last column is when the binding limit refills (`↻3h` within 24 hours, `weekday HH:MM` beyond), and a 5-hour window that frees within the hour gets `↻45m` after its number. Narrow terminals get 6-cell bars, very narrow ones numbers only (the reset column always stays; names shrink first). The pick favours remaining ÷ hours-to-reset, so an account that resets sooner can beat one with more left; the pick line then says why.
 
 In the menu: `↑↓` (or `j` `k`) to move, a digit jumps to that number, `q` leaves. `d` opens details (a bar per limit), `t` the 7-day reset calendar; press the same key again to return. In details, `v` toggles graph and table.
 

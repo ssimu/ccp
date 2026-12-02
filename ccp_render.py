@@ -54,6 +54,8 @@ for i,nm in enumerate(names):
                      mn=p[4] or '',mp=gi(p[5]),st=p[6] or 'fail',wt=p[7],stt=p[8],
                      ww=gi(p[9]) or 7*1440,sw=gi(p[10]) or 5*60,extra=display_note(p,show_age=True) if tools[i]=='claude' else p[11],
                      mm=mm,mt=mt,estimated=bool(note_parts(p)[1].get('estimated')),
+                     # est = 리셋이 지나 추정한 한도 이름(weekly·session·model). 그 한도에는 시간 눈금을 그리지 않는다.
+                     est=set(note_parts(p)[1].get('estimated') or []) if tools[i]=='claude' else set(),
                      # sg = 세션 칸이 빈칸(API 미보고)인 claude 줄. **표시만** '0% 추정'으로 바꾼다 — r['s'] 는 None 그대로라
                      # 아래 그룹·추천 판단과 저장된 TSV 는 그대로다(쓰는 계정에도 API 가 세션을 안 준 적이 있어 확정 0 이 아니다).
                      # ns = 빈칸 중에서도 API 가 세션 한도 항목 자체를 주지 않는 계정으로 확정된 줄('5시간 한도 없음').
@@ -562,7 +564,7 @@ if MODE not in ('simple','detail','cal'): MODE='simple'
 def lim_label(k): return {'w':t('lim_weekly'),'s':t('lim_session'),'m':mlabel}[k]
 def lim_reset(r,k): return {'w':(r['wm'],r['wt']),'s':(r['sm'],r['stt']),'m':(r['mm'],r['mt'])}[k]
 def short_when(m,ts):
-    # 24시간 안: '4시간 뒤' / '40분 뒤'.  넘으면: '목 17:00'(요일이 날짜보다 짧고, 7일 창 안에서는 겹치지 않는다).
+    # 24시간 안: '↻4시간' / '↻40분'(상대 시간).  넘으면: '목 17:00'(요일이 날짜보다 짧고, 7일 창 안에서는 겹치지 않는다).
     if m is None: return ''
     if m<=0: return t('soon')
     if m<60: return t('sv_in_m',m=m)
@@ -629,7 +631,8 @@ def alias_tag(r):
     if not r['aliases']: return ''
     return ' (='+','.join(str(a['i']) if numbered else a['name'] for a in r['aliases'])+')'
 # ── 기본 화면 표 (2026-12-02 사용자: '그래프로도 잘 보이게, Fable·5시간 사용량도 같이') ─────────────
-#  ▸ ★ 5) alpha        43%  ━━━━━━────  62%   ━━━━━━━━━─  93%   ━━━━──────  43%◀  목 17:00
+#  ▸ ★ 5) alpha        43%  ━━━━━┃────  62%   ━━━━━━━━┃─  93%   ━━━━┃─────  43%◀  목 17:00
+# ┃ = 리셋 창에서 흐른 시간(왼쪽→오른쪽, 오른쪽 끝 = 곧 리셋). 리셋이 지나 추정한 값에는 그리지 않는다.
 # 큰 숫자 = 쓸 수 있는 양(한도 중 가장 적게 남은 것). 막대·숫자는 남은 양, 색은 남은 양 기준(30 이하 노랑 · 10 이하 빨강).
 # 막대는 가는 선(채움 ━ · 빈칸 ─) — 굵은 블록 █░ 은 줄끼리 붙어 큰 색 덩어리로 보였고 ░ 빈칸은 어두운 테마에서
 # 거의 안 보였다(2026-12-02 실제 화면). 빈칸은 흐린 회색(GREY)이지만 보이게 '2'(dim) 대신 밝은 검정(90).
@@ -695,6 +698,19 @@ def simple_plan(vis):
     return dict(lims=lims,head=head,namew=namew,barw=barw,bigw=bigw,gap=gap,cw=cw,tags=bool(tagw and tags),pct=bool(pct),
                 bigtitle=t('sv_col_usable') if big=='full' else t('sv_col_usable_short'))
 
+def elapsed(m,window):
+    # 창에서 흐른 시간의 비율(0=방금 시작, 1=리셋 직전) — ccp_statusline.elapsed 와 같은 계산(그 모듈은 import 하면
+    # 표준입력을 읽어서 가져다 쓰지 못한다). 리셋 시각을 모르거나 이미 지났으면 None.
+    if m is None or m<=0 or not window: return None
+    return 1.0-max(0.0,min(1.0,m/window))
+def tick_at(r,k,bw):
+    # 시간 눈금 '┃' 의 칸(왼쪽→오른쪽으로 찬다, 오른쪽 끝 = 곧 리셋). 리셋이 지나 추정한 값이면 그리지 않는다.
+    name={'w':'weekly','s':'session','m':'model'}[k]
+    if not bw or name in r.get('est',()): return None
+    m,win={'w':(r['wm'],r['ww']),'s':(r['sm'],r['sw']),'m':(r['mm'],r['ww'])}[k]
+    e=elapsed(m,win)
+    return None if e is None else min(bw-1,int(e*bw))     # 상태줄 bar() 와 같은 자리 계산
+
 def lim_cell(r,k,P,dim):
     # 한 칸 = 가는 선 막대 + 숫자 '61%'(4) + 표식(◀/공백) [+ ↻ 태그] + 간격 — [(글, 색)]
     w=P['cw'][k]; bw=P['barw']; g=' '*P['gap']
@@ -722,7 +738,14 @@ def lim_cell(r,k,P,dim):
     if bw:
         f=max(0,min(bw,int(round(rem/100*bw))))
         if rem>0 and f==0: f=1
-        segs+=([('━'*f,fc)] if f else [])+[('─'*(bw-f)+' ',GREY if not dim else '2')]
+        cells=[('━',fc)]*f+[('─',GREY if not dim else '2')]*(bw-f)
+        tk=tick_at(r,k,bw)
+        if tk is not None: cells[tk]=(TICK,'2' if dim else TICKC)
+        run='';rc=None
+        for ch,c in cells+[(' ',GREY if not dim else '2')]:
+            if c!=rc and run: segs.append((run,rc)); run=''
+            run+=ch; rc=c
+        segs.append((run,rc))
     segs.append((num,nc))
     used=(bw+1 if bw else 0)+(5 if P['pct'] else 4)
     tag=sess_soon(r) if (k=='s' and P['tags']) else ''
@@ -772,21 +795,25 @@ def simple_head(tool,P):
     segs.append((t('sv_col_reset') if dw(t('sv_col_reset'))<=room else t('sv_col_reset_short'),'2'))
     return finish(segs,False)
 
-def legend_line(vis):
-    # 맨 위 범례 한 줄 — 통째로 들어갈 때만(반쯤 잘린 범례는 읽히지 않는다). 없으면 빈 줄.
+def legend_lines(vis,P):
+    # 맨 위 범례 — 한 줄에 다 들어가면 한 줄, 아니면 표식 줄 + 눈금 줄 두 줄, 그래도 안 되면 들어가는 줄만.
+    # 줄마다 통째로 들어갈 때만(반쯤 잘린 범례는 읽히지 않는다). 하나도 안 들어가면 빈 줄 하나.
     parts=[t('sv_lg_left'),t('sv_lg_binds'),t('sv_lg_out')]
     if any(sess_unreported(r) and r['st'] in ('ok','stale') for r in vis): parts.append(t('sv_lg_unrep'))
     if any(r['is_rec'] for r in vis): parts.append(t('sv_lg_rec'))
-    txt='  '+' · '.join(parts)
-    return C(txt,GREY) if dw(txt)<=COLS-1 else ''
+    marks='  '+' · '.join(parts); tick=('  '+t('sv_lg_tick')) if P['barw'] else ''
+    fits=lambda x: dw(x)<=COLS-1
+    if tick and fits(marks+' · '+tick.strip()): return [C(marks+' · '+tick.strip(),GREY)]
+    out=[C(x,GREY) for x in (marks,tick) if x and fits(x)]
+    return out or ['']
 
-def build_simple(hl_idx):
+def build_simple(hl_idx,legend=True):
     hr=rows[hl_idx] if hl_idx is not None else None
     if hr is not None and hr['alias_of'] is not None: hr=hr['alias_of']   # 합쳐진 줄을 고르면 대표 줄이 밝아진다
     vis=[r for r in rows if r['alias_of'] is None]
     P=simple_plan(vis)
     unrep=any(sess_unreported(r) and r['st'] in ('ok','stale') for r in vis)
-    lines=[legend_line(vis)]; notes=[]; curtool=None
+    lines=legend_lines(vis,P) if legend else ['']; notes=[]; curtool=None
     for r in vis:
         if r['tool']!=curtool:
             if curtool is not None: lines+=rec_lines(curtool)
@@ -837,7 +864,7 @@ def build_detail(hl_idx):
     return with_notices(build_table(hl_idx), table=True)
 def build(hl_idx):
     if MODE=='detail': return build_detail(hl_idx)
-    if MODE=='cal': return ['']+timeline_lines()+build_simple(hl_idx)[1:]
+    if MODE=='cal': return ['']+timeline_lines()+build_simple(hl_idx,legend=False)[1:]
     return build_simple(hl_idx)
 
 def with_notices(lines, table=False):
